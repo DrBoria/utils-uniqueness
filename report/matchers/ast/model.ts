@@ -47,6 +47,14 @@ const build = (leftCandidate, rightCandidate) => {
 	const rightTree = rightCandidate.tree ?? null;
 	const matched = matchBlocks(leftTree, rightTree);
 	const floor = correspondence(1, 2);
+
+	// ONE-SIDED PIECES get a block INDEX on the side that has them, so the tree column
+	// can name the construct and the board draws its green stub. They are pieces no block
+	// pairs, so the index is free.
+	for (const piece of matched.unmatchedBlocks ?? []) {
+		(piece.side === "left" ? matched.leftBlock : matched.rightBlock).set(piece.node, piece.index);
+	}
+
 	const serialized = (block) => ({
 		index: block.index,
 		kind: block.kind,
@@ -60,18 +68,21 @@ const build = (leftCandidate, rightCandidate) => {
 		confidence: Math.round(saturate(block.matched, GROUP_WEIGHT.ast) * 100) / 100,
 	});
 
+	// A block is a CORRESPONDENCE when its root forms are the SAME construct (`return:return`,
+	// `if:if`) — the construct exists on both sides even when its body differs, so it is a
+	// PARTIAL duplicate (red, with its %), never `unmatched`. A cross-kind rewrite is a
+	// correspondence only once its share clears the floor.
+	const corresponds = (block) => block.sameForm === true || block.share >= floor;
+
 	return {
 		left: serialize(leftTree, matched.leftBlock, matched.leftMatched),
 		right: serialize(rightTree, matched.rightBlock, matched.rightMatched),
-		// Only the blocks that actually correspond are pieces of the picture: below the
-		// floor a block is not a correspondence, so it is neither counted nor printed with
-		// a number.
-		blocks: matched.blocks.filter((block) => block.share >= floor).map(serialized),
-		// THE PIECES THAT WERE COMPARED AND DID NOT CORRESPOND. They are in no percentage —
-		// a block under the floor is not a correspondence — but their rows are on the board
-		// (the code exists, the tree exists), so they get a lane that says `differs` and no
-		// number. Without it a tree row hangs with nothing said about it.
-		unmatched: matched.blocks.filter((block) => block.share < floor).map(serialized),
+		// Only the blocks that actually correspond are pieces of the picture.
+		blocks: matched.blocks.filter(corresponds).map(serialized),
+		// THE PIECES THAT DID NOT CORRESPOND: a cross-kind pair under the floor, and the
+		// constructs genuinely present on ONE side. They are in no percentage, but their
+		// rows are on the board, so they get a lane that says `differs` and no number.
+		unmatched: [...matched.blocks.filter((block) => !corresponds(block)).map(serialized), ...(matched.unmatchedBlocks ?? []).map((block) => ({ ...serialized(block), oneSided: true }))],
 		// The nodes both trees actually share — the number the verdict counts.
 		sharedCount: matched.matched,
 		leftCount: countNodes(leftTree),

@@ -49,6 +49,10 @@ const differsOnlyInLiterals = (a, b) => {
 // it reads as a near-copy (the factory family) rather than as coarse-shape noise.
 const pairSimilarity = (a, b) => {
 	if (differsOnlyInLiterals(a, b)) return 0.95;
+	// A TEMPLATE one-liner's static text is its fingerprint. Two templates with
+	// DIFFERENT static text are different operations, however identical their
+	// skeleton — the shape signal saturates on them, so they are not comparable.
+	if (a.tree?.kind === "template" && b.tree?.kind === "template") return 0;
 	const struct = a.tree && b.tree ? matchStructure(a, b).score : 0;
 	const ast = a.ast && b.ast ? matchAst(a, b).score : 0;
 	const flow = a.tree && b.tree ? matchControlFlow(a, b).score : 0;
