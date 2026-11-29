@@ -22,32 +22,62 @@ const genericRenameMap = (typeParams) => {
 const normalizeTypeText = (text, rename) =>
 	pipe(
 		String(text || ""),
-		(s) => Object.entries(rename).reduce<any>((out, [from, to]) => (from ? out.replace(new RegExp(`\\b${escapeRe(from)}\\b`, "g"), to) : out), s),
+		(s) =>
+			Object.entries(rename).reduce<any>(
+				(out, [from, to]) => (from ? out.replace(new RegExp(`\\b${escapeRe(from)}\\b`, "g"), to) : out),
+				s,
+			),
 		(s) => s.replace(/\s+/g, " ").replace(/\s*([<>,()|&?:=])\s*/g, "$1"),
 		(s) => s.trim(),
 	);
 
-// ---------------------------------------------------------------------------
-// Parameter roles: a coarse, name-independent classification of each parameter
-// so `parseDate(a, b)` and `parseDate(x, y)` with the same shapes match.
-// ---------------------------------------------------------------------------
+// ── PARAMETER / RETURN ROLES ───────────────────────────────────────────────
+//
+// A coarse, name-independent classification of a type so `parseDate(a, b)` and
+// `parseDate(x, y)` with the same shapes match. The classification reads the
+// STRUCTURED type tree the type checker produced (`typeNodeOf`), never the type
+// TEXT: `Record<string, unknown>` is an object because the checker says it is an
+// object, not because a regex found the word "record". There is no substring
+// test anywhere — the node kind is the fact.
+//
+// Order is the node kind itself (a union IS a union; an array IS an array), so
+// the old "union first, then primitive, then array" ordering is preserved by the
+// shape of the tree instead of by the order of `if`s over a string.
+const roleOf = (typeNode) => {
+	if (!typeNode) return "any";
+	switch (typeNode.kind) {
+		case "union":
+			return "union";
+		case "array":
+			return "array";
+		case "object":
+			return "object";
+		case "fn":
+			return "fn";
+		case "generic": {
+			// A generic reference is an object (`Map`, `Record`, `Promise`) unless it
+			// is an array-like application.
+			const name = String(typeNode.name ?? "").toLowerCase();
 
-const roleOf = (typeText) => {
-	const t = String(typeText || "").toLowerCase();
-	if (!t || t === "?" || t === "any") return "any";
-	// A union is a union FIRST: `string | undefined` is an optional string, not a
-	// string — checking `includes("string")` first made every nullable type read as
-	// its member and different interfaces look identical.
-	if (t.includes("|")) return "union";
-	if (t.includes("number") || t === "int" || t === "float") return "number";
-	if (t.includes("string")) return "string";
-	if (t.includes("boolean")) return "boolean";
-	if (t.includes("date")) return "date";
-	if (t.includes("function") || t.includes("=>")) return "fn";
-	if (t.endsWith("[]") || t.includes("array<") || t.includes("iterable<") || t === "string[]" || t.includes("readonly")) return "array";
-	if (t.startsWith("{") || t.includes("object<") || t.includes("record<")) return "object";
-	if (t.includes("<")) return "generic";
-	return "other";
+			return name === "array" || name === "readonlyarray" ? "array" : "object";
+		}
+		case "named": {
+			// An opaque reference classifies by the symbol the checker resolved. `Date`
+			// keeps its own role (the corpus reads it); any other interface/class is
+			// an opaque `expr`.
+			const name = String(typeNode.name ?? "").toLowerCase();
+			if (name === "date") return "date";
+
+			return "expr";
+		}
+		case "primitive": {
+			const name = String(typeNode.name ?? "any");
+
+			return name === "any" || name === "unknown" ? "any" : name;
+		}
+		default:
+			return "any";
+	}
 };
 
 // ---------------------------------------------------------------------------
@@ -72,7 +102,10 @@ const buildSignature = (descriptor) => {
 			return {
 				name: p.name,
 				type,
-				role: roleOf(type),
+				// The STRUCTURED tree beside the display text: the deep comparison and
+				// the role both read it.
+				typeNode: p.typeNode ?? null,
+				role: roleOf(p.typeNode),
 				hasDefault: !!p.hasDefault,
 				isRest: !!p.isRest,
 				isOptional: !!p.isOptional,
@@ -87,8 +120,23 @@ const buildSignature = (descriptor) => {
 	// `returnRole`/`returnValues` were the same thing split in three fields.
 	const returns = {
 		type,
-		role: roleOf(type),
-		values: (descriptor.returnValues ?? []).map((value) => ({ role: value.role, shape: value.shape, line: value.line ?? null })),
+		typeNode: descriptor.returnTypeNode ?? null,
+		role: roleOf(descriptor.returnTypeNode),
+		// DISPLAY FIELDS are carried through, never read by a score: `text` and the
+		// expression's coordinates let the report highlight WHAT is compared inside a
+		// return. Missing on hand-built fixtures, so every one defaults.
+		values: (descriptor.returnValues ?? []).map((value) => ({
+			role: value.role,
+			shape: value.shape,
+			type: value.type ?? "",
+			typeNode: value.typeNode ?? null,
+			line: value.line ?? null,
+			text: value.text ?? "",
+			expressionLine: value.expressionLine ?? value.line ?? null,
+			column: value.column ?? null,
+			endLine: value.endLine ?? value.line ?? null,
+			columnEnd: value.columnEnd ?? null,
+		})),
 	};
 
 	const roles = params.map((p) => p.role);
@@ -105,4 +153,4 @@ const buildSignature = (descriptor) => {
 	};
 };
 
-export {  buildSignature, normalizeTypeText, roleOf, shapeHash, genericRenameMap  };
+export { buildSignature, normalizeTypeText, roleOf, shapeHash, genericRenameMap };

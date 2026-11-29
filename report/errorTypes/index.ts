@@ -19,16 +19,19 @@
 // `render`) the ESLint message all consume the same objects. No renderer parses
 // a sentence, and no producer writes one.
 
-import { kindOf } from "./vocabulary/labels";
+import { kindOf, severityBadge } from "./vocabulary/labels";
 import { render, kindOfCode } from "./codes";
-import { CODE, KIND, SIDE, TIER } from "../../constants";
-import { explain } from "../../decision-maker";
-import * as asks from "../asks";
+import { CODE, KIND, SIDE, TIER, severityOf } from "@md-code/utils-uniqueness/constants";
+import { explain } from "@md-code/utils-uniqueness/decision-maker";
+import * as asks from "@md-code/utils-uniqueness/report/asks";
 
 const place = (item) => ({
 	name: item?.name ?? null,
 	path: item?.path ?? null,
 	line: item?.line ?? null,
+	// The COLUMN is part of the place: two anonymous arrows on one line share a
+	// name, and only the column says which body the finding is about.
+	column: item?.column ?? null,
 	endLine: item?.endLine ?? item?.line ?? null,
 	nodes: item?.nodes ?? null,
 });
@@ -36,9 +39,26 @@ const place = (item) => ({
 const conf = (value) => (Number.isFinite(value) ? value.toFixed(2) : "n/a");
 const pct = (value) => (Number.isFinite(value) ? `${Math.round(value * 100)}%` : "n/a");
 
-const finding = ({ id, code, params, left, right = null, fix, decision = null, evidence = {}, dropped = null, members = null, suffix = "" }) => {
+const finding = ({
+	id,
+	code,
+	params,
+	left,
+	right = null,
+	fix,
+	decision = null,
+	evidence = {},
+	dropped = null,
+	members = null,
+	suffix = "",
+}) => {
 	const kind = kindOfCode(code) ?? KIND.Similar;
 	const meta = kindOf(kind);
+	// KIND names WHAT the finding is; SEVERITY (a separate axis) is the small
+	// badge beside it. Both travel with the finding so no screen has to re-derive
+	// them from the kind.
+	const severity = severityOf(kind);
+	const badge = severityBadge(severity);
 
 	return {
 		id,
@@ -47,6 +67,9 @@ const finding = ({ id, code, params, left, right = null, fix, decision = null, e
 		kind,
 		label: meta.label,
 		color: meta.color,
+		severity,
+		severityLabel: badge.label,
+		severityColor: badge.color,
 		left,
 		right,
 		confidence: decision ? decision.confidence : null,
@@ -64,7 +87,7 @@ const pairFinding = (match, { inLayer }) => {
 	const decision = explain(match.decision, { nodes: match.app.nodes });
 	// The tier IS the verdict: `decide()` sets both, and a caller that only kept
 	// the tier (a test fixture, a replayed log) must not be re-read as "similar".
-	const duplicate = match.decision.isDuplicate || match.decision.tier === TIER.Duplicate;
+	const duplicate = match.decision.isError || match.decision.tier === TIER.Error;
 	const code = duplicate ? CODE.Duplicate : CODE.Similar;
 
 	return finding({
@@ -125,8 +148,22 @@ const partFinding = (row, index, { inLayer }) => {
 			right: `\`${best.util}\` from \`${best.path}\``,
 			confidence: `${conf(best.confidence)} (${pct(best.confidence)})`,
 		},
-		left: { name: `${row.owner} › <${row.tag}>`, path: row.path, line: row.line, endLine: row.endLine, side: inLayer ? SIDE.Utils : SIDE.App },
-		right: { name: best.util, path: best.path, line: null, endLine: null, side: SIDE.Utils },
+		left: {
+			name: `${row.owner} › <${row.tag}>`,
+			path: row.path,
+			line: row.line,
+			endLine: row.endLine,
+			column: row.column ?? null,
+			side: inLayer ? SIDE.Utils : SIDE.App,
+		},
+		right: {
+			name: best.util,
+			path: best.path,
+			line: null,
+			endLine: null,
+			column: best.column ?? null,
+			side: SIDE.Utils,
+		},
 		fix: asks.useCanonical({ name: best.util, path: best.path }),
 		evidence: { suggestions: row.suggestions, alternatives },
 	});
@@ -146,9 +183,21 @@ const missingFinding = (cluster, index) => {
 			confidence: `${conf(weakest)}–${conf(strongest)}`,
 		},
 		left: null,
-		right: { name: cluster.canon.name, path: cluster.canon.path, line: null, endLine: null, side: SIDE.Utils },
+		right: {
+			name: cluster.canon.name,
+			path: cluster.canon.path,
+			line: null,
+			endLine: null,
+			column: cluster.canon.column ?? null,
+			side: SIDE.Utils,
+		},
 		fix: asks.moveToUtils(cluster.name, []),
-		members: cluster.matches.map((m) => ({ ...place(m.app), side: SIDE.App, confidence: m.decision.confidence, reason: m.decision.reason })),
+		members: cluster.matches.map((m) => ({
+			...place(m.app),
+			side: SIDE.App,
+			confidence: m.decision.confidence,
+			reason: m.decision.reason,
+		})),
 	});
 };
 
@@ -202,4 +251,15 @@ const describeComp = (comp) => {
 	return out;
 };
 
-export {  describeComp, pairFinding, partFinding, missingFinding, clusterFinding, trashFinding, droppedFinding, place, conf, pct  };
+export {
+	describeComp,
+	pairFinding,
+	partFinding,
+	missingFinding,
+	clusterFinding,
+	trashFinding,
+	droppedFinding,
+	place,
+	conf,
+	pct,
+};

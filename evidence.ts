@@ -1,22 +1,88 @@
 "use strict";
 
-// ── EVIDENCE, NOT SHARE ─────────────────────────────────────────────────────
+// ── THE FUNCTION DOMAIN'S EVIDENCE TABLES ───────────────────────────────────
 //
-// A share answers "how much of what I compared matched"; it says 100% for one
-// matching parameter out of one, and a decision maker that reads shares is as
-// sure about that as about fifty matching AST nodes out of fifty-five. Evidence
-// answers a different question: "how sure am I, given what I compared, that this
-// is a duplicate".
+// The ARITHMETIC (clamp, saturate, ratio, weighted coverage, runs, mass,
+// display) is generic and lives in `@md-code/utils`: it knows nothing about
+// ASTs, signatures or control flow, so another domain can run the same maths on
+// its own observations.
 //
-// Each matched item is one piece of evidence with a RELIABILITY: how much a
-// single match of that kind tells you. Evidence accumulates like independent
-// observations — `1 - (1 - w)^matched` — so it never reaches certainty from one
-// item, and it keeps climbing with every further match.
+// What stays HERE is the CALIBRATION only this domain can make: how much one
+// shared parameter, one shared node, one shared name is worth when deciding
+// whether two FUNCTIONS are the same, and how fast a run of same-form items
+// stops counting. A component domain calibrates DOM nodes.
 //
-// Unmatched items are counter-evidence: the same evidence is scaled by how much
-// of the compared material it actually covers (0.5 … 1).
+// The names are the ones this domain always used, so every importer keeps
+// working without a path change; each one is now a thin read of the generic
+// primitive, not a second implementation.
 
-const clamp01 = (x) => Math.max(0, Math.min(1, x));
+import { atLeast, clamp01, ratio, saturate } from "@md-code/utils/math";
+import { combine, effectiveMass as massOf, runDiscount as discountAt, runPieces as piecesOf, weigh } from "@md-code/utils/evidence";
+import type { Observation } from "@md-code/utils/evidence";
+import { percent, shareLabel } from "@md-code/utils/format";
+import { EVIDENCE_LIMITS } from "./constants";
+
+export { clamp01, saturate, combine };
+export type { Observation };
+
+/** The run retention this domain applies when a caller states none. */
+const RUN_DECAY = EVIDENCE_LIMITS.RUN_DECAY;
+
+/** A caller's overrides: either spelling of the same limit. */
+interface RunLimits {
+	readonly RUN_DECAY?: number;
+	readonly runDecay?: number;
+}
+
+/** The retention to use, in the caller's override order. */
+const decayOf = (limits: RunLimits | null | undefined): number =>
+	limits?.RUN_DECAY ?? limits?.runDecay ?? RUN_DECAY;
+
+/** A row's weight with the number of items behind it. */
+interface WeightedRow {
+	readonly confidence: number;
+	readonly count: number;
+}
+
+/** `matched / total` clamped into [0, 1]; 0 when there is nothing to compare. */
+const coverageScore = (matched: number, total: number): number => ratio(matched, total);
+
+/** The same share under the name the AST side uses. */
+const correspondence = (matched: number, total: number): number => ratio(matched, total);
+
+/** Whether the accumulated evidence mass clears a gate. */
+const hasEnoughEvidence = (mass: number, min: number): boolean => atLeast(mass, min);
+
+/** One group's value, weighed by how much that group stands for overall. */
+const weighed = (value: number, weight: number, groups: number): number => weigh(value, weight, groups);
+
+/** A share as the reader sees it: whole below 99, one decimal above it. */
+const percentOf = (value: number): string => percent(value, { cap: 99.9, decimalsFrom: 99 });
+
+/** One item's label: the bare word when the share is whole, else `word · 62%`. */
+const pieceWord = (word: string, matched: number, total: number): string =>
+	shareLabel(word, ratio(matched, total), percentOf);
+
+/** The mean of rows, weighted by how many items each row stands for. */
+const meanOf = (rows: readonly WeightedRow[]): number => {
+	const total = rows.reduce((sum, row) => sum + row.count, 0);
+
+	return total === 0 ? 0 : rows.reduce((sum, row) => sum + row.confidence * row.count, 0) / total;
+};
+
+/** The retention of the `index`-th item of a run. */
+const runDiscount = (index: number, limits?: RunLimits): number => discountAt(index, decayOf(limits));
+
+/** One discounted piece per observation. */
+const runPieces = (observations: readonly Observation[], weight: number, limits?: RunLimits): number[] =>
+	piecesOf(observations, weight, decayOf(limits));
+
+/** The accumulated mass of observations, each run-discounted. */
+const effectiveMass = (observations: readonly Observation[], limits?: RunLimits): number =>
+	massOf(observations, decayOf(limits));
+
+/** A share below this is too thin to call a correspondence. */
+const MIN_CORRESPONDENCE = 0.5;
 
 /**
  * ONE coefficient per group. A row and its group are the SAME arithmetic: a row is
@@ -65,82 +131,18 @@ const RELIABILITY = Object.freeze({
 	"callback-param": 0.04,
 });
 
-/** 1 - (1 - w)^matched: each further match adds LESS than the previous one. */
-const saturate = (matched, weight) => 1 - Math.pow(1 - clamp01(weight), Math.max(0, matched));
-
-/**
- * Evidence of `matched` items of a kind.
- *
- * It is the SATURATION and nothing else: 45 and 55 matching items differ by a
- * fraction of a percent, not by their ratio — the difference between them is not
- * the difference between 100% and 82%, because neither of them is certainty. What
- * `total` adds is only the check that a kind was compared at all.
- */
-const evidenceOf = (matched, total, weight) => (total > 0 ? saturate(matched, weight) : 0);
-
-/** Independent pieces of evidence add up: 1 - Π(1 - e). */
-const combine = (pieces) => clamp01(1 - pieces.reduce((rest, piece) => rest * (1 - clamp01(piece)), 1));
-
-/**
- * The group's number, read straight off its rows: each row's confidence counted
- * as many times as it has items. A row with one node is one observation among
- * many, so a stack of `1 / 1` rows cannot outvote a single `20 / 20` one.
- */
-const meanOf = (rows) => {
-	let weighted = 0;
-	let weight = 0;
-	for (const row of rows) {
-		weighted += row.confidence * row.count;
-		weight += row.count;
-	}
-
-	return weight === 0 ? 0 : clamp01(weighted / weight);
+export { RELIABILITY, GROUP_WEIGHT };
+export {
+	coverageScore,
+	correspondence,
+	hasEnoughEvidence,
+	weighed,
+	percentOf,
+	pieceWord,
+	meanOf,
+	runDiscount,
+	runPieces,
+	effectiveMass,
+	MIN_CORRESPONDENCE,
 };
-
-/**
- * A percent that can APPROACH 100 but never say it: evidence is asymptotic, so
- * `0.99999` prints `99.9`, not `100`.
- */
-const percentOf = (value) => {
-	const pct = clamp01(value) * 100;
-	if (pct >= 99) return (Math.floor(pct * 10) / 10).toFixed(1);
-
-	return String(Math.round(pct));
-};
-
-/** One group's confidence, weighted by how much the group matters overall. */
-const weighed = (evidence, weight, groups) => (weight > 0 ? 1 - Math.pow(1 - clamp01(evidence), weight * groups) : 0);
-
-/**
- * ── HOW MUCH OF A PIECE CORRESPONDS ────────────────────────────────────────
- *
- * A piece is not a yes/no: `createSomeAdapter` against `createPlainAdapter` is the
- * same shape, not the same name, and five calls against thirteen is not "both call".
- * So a piece carries a CORRESPONDENCE — matched / total — and that number is a
- * MULTIPLIER on its evidence, not a caption nobody uses:
- *
- *   · 1.00 — the piece corresponds exactly; it counts in full and prints no number,
- *            because a 100% label on every row is noise;
- *   · 0.5…1 — it corresponds partly; it counts with its share, and the row states %;
- *   · below 0.5 — it does not correspond; it is not counted and not drawn.
- */
-const correspondence = (matched, total) => (total > 0 ? clamp01(matched / total) : 0);
-
-/** Below this share a piece is not a correspondence at all. */
-const MIN_CORRESPONDENCE = 0.5;
-
-/** Evidence of a piece, multiplied by how much of it corresponds. */
-const pieceEvidence = (matched, total, weight) => {
-	const share = correspondence(matched, total);
-
-	return share < MIN_CORRESPONDENCE ? 0 : saturate(matched, weight) * share;
-};
-
-/** The caption a piece prints: its name alone at 100%, `name · NN%` when it differs. */
-const pieceWord = (word, matched, total) => {
-	const share = correspondence(matched, total);
-
-	return share >= 1 ? word : `${word} · ${percentOf(share)}%`;
-};
-
-export {  RELIABILITY, GROUP_WEIGHT, clamp01, saturate, evidenceOf, combine, meanOf, weighed, percentOf, correspondence, MIN_CORRESPONDENCE, pieceEvidence, pieceWord  };
+export type { RunLimits };

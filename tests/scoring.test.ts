@@ -33,8 +33,19 @@ describe("countAgreement — empty-bag degeneracy", () => {
 	});
 
 	it("still returns 1 for two identical non-empty bags", () => {
-		const a = new Map([["return", 1], ["call", 2]]);
-		expect(countAgreement(a, new Map([["return", 1], ["call", 2]])).score).toBe(1);
+		const a = new Map([
+			["return", 1],
+			["call", 2],
+		]);
+		expect(
+			countAgreement(
+				a,
+				new Map([
+					["return", 1],
+					["call", 2],
+				]),
+			).score,
+		).toBe(1);
 	});
 });
 
@@ -51,7 +62,10 @@ describe("alignSteps — empty-run degeneracy (control flow is run-based, not a 
 	});
 
 	it("pairs every step of two identical runs", () => {
-		expect(alignSteps(["call", "return"], ["call", "return"])).toEqual([[0, 0], [1, 1]]);
+		expect(alignSteps(["call", "return"], ["call", "return"])).toEqual([
+			[0, 0],
+			[1, 1],
+		]);
 	});
 });
 
@@ -86,12 +100,20 @@ describe("trivial functions are not flagged as duplicates", () => {
 		const app = mk({
 			nodes: 6,
 			tree: { kind: "return", children: [] },
-			signature: buildSignature({ name: "optStr", params: [{ name: "v", type: "string|null|undefined" }], returnType: "string|undefined" }),
+			signature: buildSignature({
+				name: "optStr",
+				params: [{ name: "v", type: "string|null|undefined" }],
+				returnType: "string|undefined",
+			}),
 		});
 		const canon = mk({
 			nodes: 20,
 			tree: { kind: "call", children: [] },
-			signature: buildSignature({ name: "initialsOf", params: [{ name: "name", type: "string|undefined" }], returnType: "string|undefined" }),
+			signature: buildSignature({
+				name: "initialsOf",
+				params: [{ name: "name", type: "string|undefined" }],
+				returnType: "string|undefined",
+			}),
 		});
 		const signals = {
 			signature: { score: 0.95, evidence: {} },
@@ -104,8 +126,12 @@ describe("trivial functions are not flagged as duplicates", () => {
 
 	it("a low-complexity candidate is demoted out of the duplicate tier", () => {
 		const { app, canon, signals } = trivialPair();
-		const decision = decide(app, canon, { signals, weights: { signature: 0.3, structure: 0.3, ast: 0.2, controlFlow: 0.2 }, thresholds: { duplicate: 0.7, similar: 0.5 } });
-		expect(decision.tier).not.toBe("duplicate");
+		const decision = decide(app, canon, {
+			signals,
+			weights: { signature: 0.3, structure: 0.3, ast: 0.2, controlFlow: 0.2 },
+			thresholds: { error: 0.7, warn: 0.5 },
+		});
+		expect(decision.tier).not.toBe("error");
 	});
 });
 
@@ -116,7 +142,10 @@ describe("AST veto — a real body that does not look alike is not a duplicate",
 	// cf 0.78 -> 0.76). The bodies are genuinely different, so the low AST
 	// score must veto the duplicate tier even when the coarse signals inflate
 	// the weighted sum past the threshold.
-	const ctx = { weights: { signature: 0.3, structure: 0.3, ast: 0.2, controlFlow: 0.2 }, thresholds: { duplicate: 0.7, similar: 0.5 } };
+	const ctx = {
+		weights: { signature: 0.3, structure: 0.3, ast: 0.2, controlFlow: 0.2 },
+		thresholds: { error: 0.7, warn: 0.5 },
+	};
 
 	it("a substantive candidate with a low AST score is not a duplicate", () => {
 		const app = mk({ nodes: 40, tree: { kind: "block", children: [] } });
@@ -132,7 +161,7 @@ describe("AST veto — a real body that does not look alike is not a duplicate",
 		// the AST score (0.34) is far below the veto line, so it must not be a
 		// duplicate.
 		expect(decision.confidence).toBeGreaterThan(0.7);
-		expect(decision.tier).not.toBe("duplicate");
+		expect(decision.tier).not.toBe("error");
 	});
 
 	it("a substantive candidate with a high AST score stays a duplicate", () => {
@@ -145,7 +174,7 @@ describe("AST veto — a real body that does not look alike is not a duplicate",
 			controlFlow: { score: 1.0, evidence: {} },
 		};
 		const decision = decide(app, canon, { signals, ...ctx });
-		expect(decision.tier).toBe("duplicate");
+		expect(decision.tier).toBe("error");
 	});
 });
 
@@ -158,7 +187,9 @@ describe("similar-tier floor — the weak tail is not reported", () => {
 	const weakPair = () => {
 		const app = mk({ nodes: 20, tree: { kind: "block", children: [] } });
 		const canon = mk({ nodes: 20, tree: { kind: "block", children: [] } });
-		// 0.8*0.3 + 0.5*0.3 + 0.4*0.2 + 0.4*0.2 = 0.55 — below the 0.65 floor.
+		// Weighted sum 0.8*0.2 + 0.5*0.3 + 0.4*0.35 + 0.4*0.25 = 0.55 over a total
+		// weight of 1.1 (decide() divides by the sum of the weights) = 0.50 —
+		// below the 0.65 floor.
 		const signals = {
 			signature: { score: 0.8, evidence: {} },
 			structure: { score: 0.5, evidence: {} },
@@ -171,46 +202,47 @@ describe("similar-tier floor — the weak tail is not reported", () => {
 	it("defaults the similar floor to 0.65", () => {
 		const { app, canon, signals } = weakPair();
 		const decision = decide(app, canon, { signals });
-		expect(decision.thresholds.similar).toBe(0.65);
+		expect(decision.thresholds.warn).toBe(0.65);
 	});
 
-	it("does not report a 0.55-confidence pair as similar under the default floor", () => {
+	it("does not report a 0.50-confidence pair as similar under the default floor", () => {
 		const { app, canon, signals } = weakPair();
 		const decision = decide(app, canon, { signals });
-		expect(decision.confidence).toBeCloseTo(0.55, 5);
-		expect(decision.tier).not.toBe("similar");
+		expect(decision.confidence).toBeCloseTo(0.5, 5);
+		expect(decision.tier).not.toBe("warn");
 	});
 
 	it("still reports a 0.66-confidence pair as similar under the default floor", () => {
 		const { app, canon } = weakPair();
-		// 0.8*0.3 + 0.6*0.3 + 0.6*0.2 + 0.6*0.2 = 0.66 — just above the 0.65 floor,
-		// below the 0.75 duplicate threshold (and ast 0.6 < 0.75 vetoes duplicate).
+		// 0.8*0.2 + 0.6*0.3 + 0.65*0.35 + 0.65*0.25 = 0.73 over a total weight of
+		// 1.1 = 0.6636 — just above the 0.65 floor, below the 0.75 duplicate
+		// threshold (and ast 0.65 < 0.75 vetoes duplicate).
 		const signals = {
 			signature: { score: 0.8, evidence: {} },
 			structure: { score: 0.6, evidence: {} },
-			ast: { score: 0.6, evidence: {} },
-			controlFlow: { score: 0.6, evidence: {} },
+			ast: { score: 0.65, evidence: {} },
+			controlFlow: { score: 0.65, evidence: {} },
 		};
 		const decision = decide(app, canon, { signals });
-		expect(decision.confidence).toBeCloseTo(0.66, 5);
-		expect(decision.tier).toBe("similar");
+		expect(decision.confidence).toBeCloseTo(0.6636, 4);
+		expect(decision.tier).toBe("warn");
 	});
 });
 
 describe("partial (part) candidates — signature weight must not be zeroed", () => {
 	// A part is a Block node with no parameters, so its signature score is
-	// naturally ~0. Zeroing the signature weight (totalW 1.0 → 0.7) renormalizes
-	// the remaining three signals upward by ~43%, letting structure-only
-	// matches (ast 0.2–0.5) cross the 0.6 similar threshold. The fix keeps
-	// the signature weight at 0.3 so the ~0 score penalizes confidence.
+	// naturally ~0. Zeroing the signature weight (totalW 1.1 → 0.9) renormalizes
+	// the remaining three signals upward by ~22%, letting structure-only
+	// matches (ast 0.2–0.5) cross the similar threshold. The fix keeps
+	// the signature weight so the ~0 score penalizes confidence.
 
 	const partialMk = (over: Record<string, unknown> = {}) =>
 		mk({ partial: true, nodes: 10, tree: { kind: "block", children: [] }, ...over });
 
 	it("a structure-only match (low ast) does NOT reach the similar tier", () => {
 		// Mirrors the real false positive: `clampPage` block (structure 0.87,
-		// ast 0.31, cf 0.89, sig 0.00). Old: 0.501/0.7 = 0.72 → "similar".
-		// New: 0.501/1.0 = 0.50 → below 0.6 floor.
+		// ast 0.31, cf 0.89, sig 0.00). Old weights: 0.501/0.7 = 0.72 → "similar".
+		// New weights: 0.592/1.1 = 0.54 → below the 0.65 floor.
 		const app = partialMk();
 		const canon = mk({ nodes: 10, tree: { kind: "block", children: [] } });
 		const signals = {
@@ -221,13 +253,13 @@ describe("partial (part) candidates — signature weight must not be zeroed", ()
 		};
 		const decision = decide(app, canon, { signals });
 		expect(decision.confidence).toBeLessThan(0.6);
-		expect(decision.tier).not.toBe("similar");
+		expect(decision.tier).not.toBe("warn");
 	});
 
 	it("a byte-for-byte body copy (high ast) still reaches the similar tier", () => {
 		// Mirrors the legitimate case: a block that is the exact formatMoney
 		// body (structure ~1.0, ast ~1.0, cf ~1.0, sig 0.00).
-		// New: 0.7/1.0 = 0.70 → above 0.6 floor.
+		// New weights: 0.9/1.1 = 0.82 → above the similar floor.
 		const app = partialMk();
 		const canon = mk({ nodes: 10, tree: { kind: "block", children: [] } });
 		const signals = {
@@ -247,8 +279,9 @@ describe("partial (part) candidates — signature weight must not be zeroed", ()
 	it("a no-param canon match with a low AST is NOT reported (no-param signature coincidence)", () => {
 		// Mirrors the real false positive: `serialId` (no params) vs a 5-statement
 		// Block (no params) → signature 0.95, structure 0.70, ast 0.23,
-		// controlFlow 0.80 → confidence 0.70. The body is NOT a copy of
-		// serialId's body — the signature match is a no-param coincidence.
+		// controlFlow 0.80 → confidence 0.62 with the current weights (0.70 with
+		// the old ones). The body is NOT a copy of serialId's body — the
+		// signature match is a no-param coincidence.
 		// A part is only reported when the body actually looks like the canon's
 		// body (high AST).
 		const app = partialMk();

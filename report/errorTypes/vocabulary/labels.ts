@@ -1,6 +1,6 @@
 "use strict";
 
-import { SIGNAL, KIND, TIER } from "../../../constants";
+import { SIGNAL, KIND, KIND_LIST, TIER, severityOf } from "@md-code/utils-uniqueness/constants";
 
 // The words the report uses for the four comparison groups. A signal is named
 // once here and read back by the terminal report, the HTML page and the log, so
@@ -45,26 +45,49 @@ const signalOf = (key) => SIGNALS.find((s) => s.key === key) ?? SIGNALS[0];
 
 const signalColor = (key) => signalOf(key).color;
 
-// What each KIND of finding is, what colour it has, and what the reader is
-// asked to do about it. `action` is the verb of the repair, not the sentence.
+// What each KIND of finding IS. KIND and SEVERITY are two axes: the KIND chip
+// names what the finding is; a small SEVERITY badge sits beside it (see
+// SEVERITY_BADGE). Two kinds are the exception: `duplicate` and `similar` ARE
+// their severity words (X-K: duplicate→error, similar→warn), so they carry no
+// KIND chip — the severity badge already says it. They stay in the domain
+// (`KIND`, `KIND_LIST`, `KIND_SEVERITY`) so counting keeps working; only this
+// chip vocabulary omits them.
 const KINDS = {
-	[KIND.Duplicate]: { label: "Duplicate", color: "#ff6b6b", action: "use the canonical" },
-	[KIND.Similar]: { label: "Similar", color: "#fbbf24", action: "consider the canonical" },
-	[KIND.Part]: { label: "Partial duplicate", color: "#f78c6c", action: "reuse the canonical" },
-	[KIND.Missing]: { label: "Missing util", color: "#7fdbca", action: "extract one shared util" },
-	[KIND.Cluster]: { label: "Cross-file copy", color: "#ffd166", action: "extract to utils" },
-	[KIND.Trash]: { label: "Trash", color: "#95a1b3", action: "inline at the call site" },
+	[KIND.Part]: { label: "Partial duplicate", color: "#b48ef0", action: "reuse the canonical" },
+	[KIND.Missing]: { label: "Missing util", color: "#56c8a8", action: "extract one shared util" },
+	[KIND.Cluster]: { label: "Cross-file cluster", color: "#e879a0", action: "extract to utils" },
+	[KIND.Trash]: { label: "Trash one-liner", color: "#9aa7ff", action: "inline at the call site" },
 	[KIND.Dropped]: { label: "Filtered out", color: "#6b7788", action: "none — a filter explained it away" },
 	unreadable: { label: "Not read", color: "#6b7788", action: "nothing — the file was skipped" },
 };
 
-const kindOf = (key) => KINDS[key] ?? KINDS[KIND.Similar];
+// The finding kinds that still get a KIND chip, in the domain's order. Used by
+// the kind filter and any place that enumerates chips; `duplicate` / `similar`
+// are intentionally absent (they are only ever the severity badge).
+const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate && k !== KIND.Similar));
 
-// The same kinds as a COUNTABLE list (a tile says "Duplicates: 130"). Plural on
-// purpose; the colour still comes from KINDS above.
+// SEVERITY is the separate axis (how loud). It is a small badge next to the KIND
+// word, never a replacement for it. Only the ESLint console prints the raw
+// severity word; the page uses these short badges.
+const SEVERITY_BADGE = Object.freeze({
+	error: { label: "Error", color: "#ff6b6b" },
+	warn: { label: "Warn", color: "#fbbf24" },
+	off: { label: "", color: "#6b7788" },
+});
+
+const severityBadge = (severity) => SEVERITY_BADGE[severity] ?? SEVERITY_BADGE.off;
+
+const kindOf = (key) => KINDS[key] ?? { label: "", color: "", action: "" };
+
+// The colour a kind chip is painted with. Chip-less kinds (duplicate/similar)
+// fall back to their severity colour so the kind filter still reads as the
+// Error/Warn it maps to.
+const chipColorOf = (key) => kindOf(key).color || severityBadge(severityOf(key)).color;
+
+// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate` and
+// `similar` are counted by the Errors / Warnings stats at the top instead, so
+// they are not tiles here.
 const KIND_TILES = Object.freeze([
-	{ key: KIND.Duplicate, label: "Duplicates" },
-	{ key: KIND.Similar, label: "Similar" },
 	{ key: KIND.Part, label: "Partial duplicates" },
 	{ key: KIND.Missing, label: "Missing utils" },
 	{ key: KIND.Cluster, label: "Cross-file copies" },
@@ -73,9 +96,22 @@ const KIND_TILES = Object.freeze([
 ]);
 
 const TIER_LABEL = {
-	[TIER.Duplicate]: "Duplicate (confidence ≥ threshold)",
-	[TIER.Similar]: "Similar (below duplicate threshold)",
+	[TIER.Error]: "Error (confidence ≥ error threshold)",
+	[TIER.Warn]: "Warning (below error threshold)",
 	none: "Below every threshold",
 };
 
-export {  SIGNALS, SIGNAL_KEYS, signalOf, signalColor, KINDS, kindOf, KIND_TILES, TIER_LABEL  };
+export {
+	SIGNALS,
+	SIGNAL_KEYS,
+	signalOf,
+	signalColor,
+	KINDS,
+	kindOf,
+	chipColorOf,
+	KIND_CHIPS,
+	SEVERITY_BADGE,
+	severityBadge,
+	KIND_TILES,
+	TIER_LABEL,
+};

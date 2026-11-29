@@ -1,6 +1,6 @@
 "use strict";
 
-import { KIND, SIDE, TIER } from "../../../constants";
+import { KIND, SIDE, TIER } from "@md-code/utils-uniqueness/constants";
 
 // Grouping utilities BY SIMILARITY — the page's main axis.
 //
@@ -45,8 +45,13 @@ const buildGroups = (findings) => {
 			groups.set(key, {
 				id: key,
 				kind: finding.kind,
-				name: finding.kind === KIND.Missing ? finding.id.split(":").slice(1).join(":").split("#")[0] : `${finding.right?.name ?? "—"}`,
-				canonical: finding.right ? { name: finding.right.name, path: finding.right.path, line: finding.right.line } : null,
+				name:
+					finding.kind === KIND.Missing
+						? finding.id.split(":").slice(1).join(":").split("#")[0]
+						: `${finding.right?.name ?? "—"}`,
+				canonical: finding.right
+					? { name: finding.right.name, path: finding.right.path, line: finding.right.line }
+					: null,
 				members: [],
 				findingIds: [],
 			});
@@ -70,7 +75,7 @@ const buildGroups = (findings) => {
 				path: m.path,
 				line: m.line,
 				confidence: m.confidence,
-				tier: TIER.Similar,
+				tier: TIER.Warn,
 				side: SIDE.App,
 			})),
 			findingIds: [finding.id],
@@ -79,15 +84,21 @@ const buildGroups = (findings) => {
 
 	const list = [...groups.values()].map((group) => {
 		const confidences = group.members.map((m) => m.confidence).filter((c) => Number.isFinite(c));
-		group.count = group.members.length;
-		group.maxConfidence = confidences.length ? Math.max(...confidences) : null;
-		group.minConfidence = confidences.length ? Math.min(...confidences) : null;
-		group.duplicates = group.members.filter((m) => m.tier === TIER.Duplicate).length;
 
-		return group;
+		// Derived numbers are part of the row, computed once here rather than
+		// written back onto the accumulator: a pure function returns its value.
+		return {
+			...group,
+			count: group.members.length,
+			maxConfidence: confidences.length ? Math.max(...confidences) : null,
+			minConfidence: confidences.length ? Math.min(...confidences) : null,
+			duplicates: group.members.filter((m) => m.tier === TIER.Error).length,
+		};
 	});
 
-	return list.sort((a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name));
+	return list.sort(
+		(a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name),
+	);
 };
 
-export {  buildGroups, groupKey  };
+export { buildGroups, groupKey };

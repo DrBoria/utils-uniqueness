@@ -18,9 +18,15 @@
 //   * the counts are the arrays themselves (`params.length`), not copies;
 //   * `same*` flags are gone — a reader compares two values, the code does too.
 
-import { diffWords } from "../../user-report/data/diff";
-import { nameSimilarity, namesOf, bagSimilarity, commonNames, wordSites } from "../../../normalize/words";
-import { returnsSimOf } from "../../../matcher/signature";
+import { diffWords } from "@md-code/utils-uniqueness/report/user-report/data/diff";
+import {
+	nameSimilarity,
+	namesOf,
+	bagSimilarity,
+	commonNames,
+	wordSites,
+} from "@md-code/utils-uniqueness/normalize/words";
+import { returnsSimOf, signatureFacts } from "@md-code/utils-uniqueness/matcher/signature";
 
 const sideOf = (signature, fallbackName) => ({
 	name: signature?.name ?? fallbackName ?? "",
@@ -33,6 +39,10 @@ const build = (leftCandidate, rightCandidate) => {
 	if (!leftCandidate || !rightCandidate) return null;
 	const left = sideOf(leftCandidate.signature, leftCandidate.name);
 	const right = sideOf(rightCandidate.signature, rightCandidate.name);
+	// The facts are the matcher's OWN comparison — not a second one. The picture
+	// must agree with the score about which type matched, including INFERRED types
+	// (an arrow with no written annotation) that the checker still resolved.
+	const facts = signatureFacts(leftCandidate, rightCandidate);
 
 	// One row per PARAMETER POSITION. A row is "same" when the roles match — that
 	// is what the score looks at. The type text is shown next to the role because
@@ -51,6 +61,10 @@ const build = (leftCandidate, rightCandidate) => {
 			left: a,
 			right: b,
 			same: Boolean(a && b && a.role === b.role),
+			// The DEEP type match the score counted (`cmp === 1`). Text equality was
+			// wrong for inferred types: two anonymous arrows carry `boolean` on both
+			// sides with no written annotation, and only the checker's tree can say so.
+			typeSame: Boolean(facts.params[index]?.same),
 			words: { left: words?.left ?? null, right: words?.right ?? null },
 		});
 	}
@@ -65,7 +79,8 @@ const build = (leftCandidate, rightCandidate) => {
 	// The name is the candidate's OWN name, and `candidate.nameSite` is the position
 	// the decision maker read it from — it is handed over, not searched for. A
 	// candidate that predates `nameSite` falls back to its declared sites.
-	const nameSite = (candidate, name) => candidate?.nameSite ?? (candidate?.names ?? []).find((site) => site.name === name) ?? null;
+	const nameSite = (candidate, name) =>
+		candidate?.nameSite ?? (candidate?.names ?? []).find((site) => site.name === name) ?? null;
 	const wordSitesOf = (name, candidate) => {
 		const site = nameSite(candidate, name);
 		if (!site || site.column == null || site.line == null) return [];
@@ -90,26 +105,40 @@ const build = (leftCandidate, rightCandidate) => {
 	};
 
 	// WHAT each side hands back, with the line it returns on, and which of them are
-	// the same value. The score already reads these shapes (`returnsSim`); the page
-	// needs them to draw the correspondence on the `return` lines themselves.
+	// the same value. The PAIRING is the matcher's own best-match over the deep
+	// type trees — the same pairing the score counted — so a matched value can never
+	// draw as unmatched.
 	const returnsOf = (candidate) => candidate?.signature?.returns?.values ?? [];
+	const leftReturns = returnsOf(leftCandidate);
+	const rightReturns = returnsOf(rightCandidate);
 	const returnValues = {
-		left: returnsOf(leftCandidate),
-		right: returnsOf(rightCandidate),
+		left: leftReturns,
+		right: rightReturns,
 		// The same number the decision maker scored: one coefficient, computed once.
-		score: returnsSimOf(returnsOf(leftCandidate), returnsOf(rightCandidate)),
-		pairs: [],
+		score: returnsSimOf(leftReturns, rightReturns),
+		// Only values that GOT a counterpart are pairs; the leftovers are one-sided
+		// members the report draws as stubs from `left` / `right`.
+		pairs: facts.valuePairs
+			.filter((pair) => pair.rightIndex >= 0)
+			.map((pair) => ({ left: leftReturns[pair.leftIndex], right: rightReturns[pair.rightIndex], same: pair.same })),
 	};
-	const taken = new Set();
-	for (const value of returnValues.left) {
-		const sameShape = returnValues.right.findIndex((other, at) => !taken.has(at) && other.shape === value.shape);
-		const sameKind = sameShape < 0 ? returnValues.right.findIndex((other, at) => !taken.has(at) && other.role === value.role) : sameShape;
-		if (sameKind < 0) continue;
-		taken.add(sameKind);
-		returnValues.pairs.push({ left: value, right: returnValues.right[sameKind], same: sameKind === sameShape });
-	}
 
-	return { left, right, params, names, returnValues };
+	// The declared return TYPE as the matcher compared it. `present` is whether the
+	// fact exists at all; `same` is the deep answer the score counted.
+	const returnType = {
+		left: facts.returnType.left,
+		right: facts.returnType.right,
+		leftPresent: facts.returnType.leftPresent,
+		rightPresent: facts.returnType.rightPresent,
+		present: facts.returnType.present,
+		same: facts.returnType.same,
+		// The matcher's DEEP coefficient (1 exact, 0.5 weak `any`/`unknown`, 0
+		// different). The return-type ribbon prints exactly this degree — never a
+		// hardcoded 1 borrowed from the shared/unique kind.
+		degree: facts.returnType.cmp,
+	};
+
+	return { left, right, params, names, returnValues, returnType };
 };
 
-export {  build  };
+export { build };

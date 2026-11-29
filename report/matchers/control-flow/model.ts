@@ -10,8 +10,8 @@
 // every function and proves little, a `try`/`catch` or a `var-destr` is rare and
 // proves a lot.
 
-import { weightsOf, alignSteps, keysOf } from "../../../matcher/control-flow";
-import { RELIABILITY, saturate, combine } from "../../../evidence";
+import { weightsOf, alignSteps, keysOf } from "@md-code/utils-uniqueness/matcher/control-flow";
+import { RELIABILITY, saturate, combine } from "@md-code/utils-uniqueness/evidence";
 
 const build = (leftCandidate, rightCandidate) => {
 	if (!leftCandidate || !rightCandidate) return null;
@@ -30,6 +30,11 @@ const build = (leftCandidate, rightCandidate) => {
 	const sumOf = (list) => list.reduce((sum, kind) => sum + (weight.get(kind) ?? 1), 0);
 	const value = sumOf(kinds);
 	const total = Math.max(sumOf(left), sumOf(right));
+	// DISPLAY ONLY. This share is the number the page paints for the reader; it is
+	// NOT the score. The engine's control-flow group is `saturate(run)` alone — the
+	// unmatched steps are contra observations there, so a share multiplier here would
+	// double-count them. Kept here so the on-page figure still reads "how much of the
+	// bodies the run covers".
 	const score = combine([saturate(run, RELIABILITY.flow), total === 0 ? 0 : value / total]);
 
 	return {
@@ -51,4 +56,4 @@ const build = (leftCandidate, rightCandidate) => {
 	};
 };
 
-export {  build  };
+export { build };

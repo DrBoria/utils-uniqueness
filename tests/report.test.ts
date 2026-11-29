@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { renderUtilsReport } = require("../dist/report.js");
+const { renderUtilsReport } = require("../dist/report/index.js");
 
 // The Duplicate / Similar sections only render APP-layer matches (layer matches
 // go to the "Inside <folder>" sections), and the Trash section header shows the
@@ -22,19 +22,43 @@ const buildComp = () => ({
 	canonCount: 5,
 	// 1 app duplicate + 1 app similar + 1 LAYER duplicate (inside utilsFolder).
 	matches: [
-		match("app/x.ts", "utils/u.ts", "duplicate"),
-		match("app/y.ts", "utils/u.ts", "similar"),
-		match("utils/a.ts", "utils/b.ts", "duplicate"),
+		match("app/x.ts", "utils/u.ts", "error"),
+		match("app/y.ts", "utils/u.ts", "warn"),
+		match("utils/a.ts", "utils/b.ts", "error"),
 	],
 	dropped: [],
 	missingClusters: [],
 	appClusters: [],
 	// 4 trash clusters, 2 members each = 8 members.
 	trashClusters: [
-		{ name: "isA", members: [{ name: "isA", path: "app/a.ts", line: 1, trashScore: 95 }, { name: "isA", path: "app/b.ts", line: 2, trashScore: 95 }] },
-		{ name: "isB", members: [{ name: "isB", path: "app/c.ts", line: 3, trashScore: 90 }, { name: "isB", path: "app/c2.ts", line: 3, trashScore: 90 }] },
-		{ name: "isC", members: [{ name: "isC", path: "app/d.ts", line: 4, trashScore: 85 }, { name: "isC", path: "app/d2.ts", line: 4, trashScore: 85 }] },
-		{ name: "isD", members: [{ name: "isD", path: "app/e.ts", line: 5, trashScore: 80 }, { name: "isD", path: "app/e2.ts", line: 5, trashScore: 80 }] },
+		{
+			name: "isA",
+			members: [
+				{ name: "isA", path: "app/a.ts", line: 1, trashScore: 95 },
+				{ name: "isA", path: "app/b.ts", line: 2, trashScore: 95 },
+			],
+		},
+		{
+			name: "isB",
+			members: [
+				{ name: "isB", path: "app/c.ts", line: 3, trashScore: 90 },
+				{ name: "isB", path: "app/c2.ts", line: 3, trashScore: 90 },
+			],
+		},
+		{
+			name: "isC",
+			members: [
+				{ name: "isC", path: "app/d.ts", line: 4, trashScore: 85 },
+				{ name: "isC", path: "app/d2.ts", line: 4, trashScore: 85 },
+			],
+		},
+		{
+			name: "isD",
+			members: [
+				{ name: "isD", path: "app/e.ts", line: 5, trashScore: 80 },
+				{ name: "isD", path: "app/e2.ts", line: 5, trashScore: 80 },
+			],
+		},
 	],
 	parts: [],
 	layerFolders: ["utils"],
@@ -46,9 +70,9 @@ describe("renderUtilsReport — header must agree with the sections", () => {
 		const header = md.split("\n").find((l) => l.startsWith("Found "));
 		expect(header).toBeDefined();
 		// The Duplicate section shows exactly 1 app duplicate.
-		expect(md).toContain("## Duplicate (confidence ≥ threshold) (1)");
-		// The header must therefore also say 1 duplicate, not 2.
-		expect(header).toContain("Found 1 duplicate util(s)");
+		expect(md).toContain("## Error (confidence ≥ error threshold) (1)");
+		// The header must therefore also say 1 error, not 2.
+		expect(header).toContain("Found 1 error util(s)");
 	});
 
 	it("counts trash members consistently with the trash section", () => {

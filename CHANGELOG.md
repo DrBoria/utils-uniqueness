@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to `@md-code/utils-uniqueness` are documented here.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.3.2] - 2026-11-29
+
+### Added
+
+- Evidence mass: a finding carries the weight it matched on, and the report's column-merge law
+  groups rows by that evidence instead of by kind name.
+- Report filters and pagination; the summary and the tables stay in sync with the active filter.
+- Self-import handling and the ignored-files sync of the self-catalog; a per-file cache keeps the
+  catalog refresh inside its time budget.
+- Index record values are stamped with the stat of the content they were computed from
+  (mtime, size, hash), so a value written by an older run is re-parsed once.
+- Report band: one scroll, synchronous ribbon repaint, Algorithm A grouping, generic fact ribbons
+  and similarity ordering.
+
+### Changed
+
+- The report UI is now a section from `@md-code/sections` and its atoms are components from
+  `@md-code/components`: this package keeps the data payload, the routes and the vocabulary.
+- Report screens render on the design system's components; one `zIndex` contract, the CSS laws
+  moved into `architecture.yaml`.
+- Import specifiers no longer carry the `.js` extension.
+- The README is written as a standalone npm module (`pnpm add -D`) and is tested against the
+  built package.
+- Performance: memoized catalog and per-file caches.
+
+### Fixed
+
+- Per-name hover narrowing; values whose text differs are unique (browser-verified).
+- Ignored files no longer sync into the catalog; every finding gets its error/warn tier.
+
+## [0.3.0] - 2026-11-24
+
+### Changed
+
+- Rebalanced the default signal weights to signature `0.2`, structure `0.3`,
+  AST `0.35` and control flow `0.25` (normalised over `Σ = 1.1`).
+- Replaced the per-matcher kind vocabularies, fact walks and pairing rules with a
+  single `INTERCHANGEABLE_KINDS` vocabulary, one fact walk and one pairing rule.
+- Unified the control-flow walk across signals.
+- AST scoring now pairs nodes of the same form regardless of subtree similarity;
+  `IDENTITY_FLOOR` gates cross-kind pairing only.
+- Report: segments glue by visible adjacency (fold-aware); return marks attach to
+  the head line only; captions no longer dump types; the legend reflects the
+  signals actually used.
+
+### Added
+
+- `oneSidedPieces` — structural members present on only one side are reported as
+  one-sided pieces instead of being dropped.

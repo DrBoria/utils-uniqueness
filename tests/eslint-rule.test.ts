@@ -16,7 +16,9 @@ const { buildCandidate } = require("../dist/normalize/candidate.js");
 // There is no exported-only contract: all functions are comparable.
 const rule = plugin.rules["utils-uniqueness"];
 const pluginDir = path.resolve(__dirname, "..");
-const repoRoot = path.resolve(pluginDir, "..");
+// The package is its own root: canonical and app paths are compared relative to
+// it, so the test never depends on the layout of the directory above the package.
+const repoRoot = pluginDir;
 const canonDir = path.join(pluginDir, "tests", "NOT_duplicates");
 
 const rel = (abs) => path.relative(repoRoot, abs).split(path.sep).join("/");
@@ -27,7 +29,10 @@ const rel = (abs) => path.relative(repoRoot, abs).split(path.sep).join("/");
 // files.
 const buildCatalog = () => {
 	const utils = [];
-	for (const name of fs.readdirSync(canonDir).filter((f) => f.endsWith(".ts")).sort()) {
+	for (const name of fs
+		.readdirSync(canonDir)
+		.filter((f) => f.endsWith(".ts"))
+		.sort()) {
 		const abs = path.join(canonDir, name);
 		for (const d of parseFunctions(abs)) {
 			utils.push({ ...buildCandidate(d, {}), path: rel(abs) });
@@ -65,13 +70,13 @@ const runRule = (fileRel, options) => {
 const baseOptions = (extra = {}) => ({
 	catalogPath: tmpCatalog,
 	utilsFolder: [rel(canonDir)],
-	thresholds: { duplicate: 0.7, similar: 0.6 },
+	thresholds: { error: 0.7, warn: 0.6 },
 	...extra,
 });
 
 describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 	it("flags an EXPORTED function that duplicates a canonical util", () => {
-		const messages = runRule("utils-uniqueness/tests/duplicates/numberDups.ts", baseOptions());
+		const messages = runRule("tests/duplicates/numberDups.ts", baseOptions());
 
 		expect(messages.length).toBeGreaterThan(0);
 		const money = messages.find((m) => m.message.includes("`money`") && m.message.includes("`formatMoney`"));
@@ -86,7 +91,7 @@ describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 		// formatMoney) that is NOT exported, plus an exported `tag` that is not
 		// a duplicate of anything. There is no exported-only contract: the
 		// non-exported copy MUST be flagged, and `tag` must stay silent.
-		const messages = runRule("utils-uniqueness/tests/duplicates/nonExportedDups.ts", baseOptions());
+		const messages = runRule("tests/duplicates/nonExportedDups.ts", baseOptions());
 
 		const hidden = messages.find((m) => m.message.includes("`hiddenMoney`") && m.message.includes("`formatMoney`"));
 		expect(hidden).toBeDefined();
@@ -97,7 +102,7 @@ describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 	it("flags a NESTED function (function inside a function) that copies a canonical", () => {
 		// nestedAnonDups.ts: outerWithNested declares `formatOne` INSIDE its
 		// body — a byte-for-byte copy of formatMoney. The rule must see it.
-		const messages = runRule("utils-uniqueness/tests/duplicates/nestedAnonDups.ts", baseOptions());
+		const messages = runRule("tests/duplicates/nestedAnonDups.ts", baseOptions());
 
 		const nested = messages.find((m) => m.message.includes("`formatOne`") && m.message.includes("`formatMoney`"));
 		expect(nested).toBeDefined();
@@ -109,7 +114,7 @@ describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 		// body is the exact formatMoney block. Unnamed functions get a
 		// synthetic owner-scoped name (#anon@line) and are compared by
 		// everything else (structure, not name).
-		const messages = runRule("utils-uniqueness/tests/duplicates/nestedAnonDups.ts", baseOptions());
+		const messages = runRule("tests/duplicates/nestedAnonDups.ts", baseOptions());
 
 		const anon = messages.find((m) => m.message.includes("`formatMoney`") && /#anon@/.test(m.message));
 		expect(anon).toBeDefined();
@@ -120,15 +125,17 @@ describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 		// contains an anonymous arrow whose body IS the exact formatMoney
 		// block. With parts: true the rule must report that block as a part
 		// of the canonical.
-		const messages = runRule("utils-uniqueness/tests/duplicates/nestedAnonDups.ts", baseOptions({ parts: true }));
+		const messages = runRule("tests/duplicates/nestedAnonDups.ts", baseOptions({ parts: true }));
 
-		const part = messages.find((m) => m.message.includes("repeats") && m.message.includes("`formatMoney`") && m.message.includes("block inside"));
+		const part = messages.find(
+			(m) => m.message.includes("repeats") && m.message.includes("`formatMoney`") && m.message.includes("block inside"),
+		);
 		expect(part).toBeDefined();
 	});
 
 	it("is silent when the catalog is missing (rule degrades off, not an error)", () => {
 		const missing = path.join(repoRoot, "reports", "no-such-catalog.json");
-		const messages = runRule("utils-uniqueness/tests/duplicates/numberDups.ts", baseOptions({ catalogPath: missing }));
+		const messages = runRule("tests/duplicates/numberDups.ts", baseOptions({ catalogPath: missing }));
 
 		expect(messages).toEqual([]);
 	});
