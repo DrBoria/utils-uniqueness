@@ -1,0 +1,22 @@
+
+> @md-code/utils-uniqueness@0.3.0 test /var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness
+> vitest run
+
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v4.1.12 /var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness
+
+canonical parsed (96): 0.0s, heap 423 MB
+app parsed (167, 4 trash): 0.0s, heap 414 MB
+utils matched: 0.4s, heap 413 MB
+missing-util clustered: 0.4s, heap 418 MB
+parts done: 0.8s, heap 424 MB
+app-pairs done (0 cluster(s), 0 trash): 0.8s, heap 424 MB
+
+ Test Files  43 passed (43)
+      Tests  364 passed (364)
+   Start at  19:05:10
+   Duration  25.90s (transform 4.08s, setup 0ms, import 20.67s, tests 261.58s, environment 7ms)
+
