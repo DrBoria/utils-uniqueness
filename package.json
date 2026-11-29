@@ -46,7 +46,7 @@
     "./*.js": "./dist/*.js"
   },
   "dependencies": {
-    "@md-code/utils": "^0.0.3",
+    "@md-code/utils": "^0.0.4",
     "minimatch": "^9.0.4",
     "remeda": "^2.50.0",
     "ts-morph": "^24.0.0"
@@ -70,7 +70,7 @@
     "@md-code/sections": "^0.0.4"
   },
   "devDependencies": {
-    "@md-code/components": "^0.0.2",
+    "@md-code/components": "^0.0.3",
     "@md-code/config": "^0.0.1",
     "@md-code/sections": "^0.0.4",
     "@md-code/styles": "^0.0.1",

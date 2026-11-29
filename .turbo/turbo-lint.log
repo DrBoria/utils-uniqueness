@@ -1,0 +1,301 @@
+
+> @md-code/utils-uniqueness@0.3.3 lint /var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness
+> eslint .
+
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/bin/utils-uniqueness.ts
+  6:1  error  Promises must be awaited, end with a call to .catch, end with a call to .then with a rejection handler or be explicitly marked as ignored with the `void` operator  @typescript-eslint/no-floating-promises
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/config.ts
+   52:4   error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  182:15  error  Found non-literal argument to RegExp Constructor                                            security/detect-non-literal-regexp
+  190:15  error  Found non-literal argument to RegExp Constructor                                            security/detect-non-literal-regexp
+  220:14  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+  225:12  error  Found non-literal argument in require                                                       security/detect-non-literal-require
+  231:38  error  Found non-literal argument in require                                                       security/detect-non-literal-require
+  255:55  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  278:23  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  285:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+  292:39  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  299:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+  316:16  error  Found statSync from package "node:fs" with non literal argument at index 0                  security/detect-non-literal-fs-filename
+  319:28  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+  338:7   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/constants.ts
+  702:7  error  'KEYWORDS' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/decision-maker.ts
+   33:10  error  'combine' is defined but never used. Allowed unused vars must match /^_/u                   @typescript-eslint/no-unused-vars
+   33:19  error  'weighed' is defined but never used. Allowed unused vars must match /^_/u                   @typescript-eslint/no-unused-vars
+   44:13  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   56:13  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  246:11  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  249:17  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  251:13  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  252:63  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  259:20  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  263:17  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  429:15  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  461:23  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  474:44  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/filter/app-pairs.ts
+  43:35  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  46:18  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  65:21  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  66:22  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  92:38  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/index-facts.ts
+  105:14  error  A record is preferred over an index signature                                               @typescript-eslint/consistent-indexed-object-style
+  166:28  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/index.ts
+  136:20  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  192:10  error  'canonNames' is assigned a value but never used. Allowed unused vars must match /^_/u       @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/lib-registry.ts
+   43:29  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+   57:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+   60:14  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   65:13  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   68:40  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   73:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+   76:33  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   79:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+   87:24  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+   91:9   error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+  128:13  error  Found readdirSync from package "node:fs" with non literal argument at index 0               security/detect-non-literal-fs-filename
+  183:40  error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+  201:11  error  Found statSync from package "node:fs" with non literal argument at index 0                  security/detect-non-literal-fs-filename
+  208:21  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+  222:14  error  Found readdirSync from package "node:fs" with non literal argument at index 0               security/detect-non-literal-fs-filename
+  246:3   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  253:23  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  258:54  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  272:30  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+  288:3   error  Found mkdirSync from package "node:fs" with non literal argument at index 0                 security/detect-non-literal-fs-filename
+  289:3   error  Found writeFileSync from package "node:fs" with non literal argument at index 0             security/detect-non-literal-fs-filename
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/main.ts
+   49:13  error  Unexpected any. Specify a different type                                                                                                                            @typescript-eslint/no-explicit-any
+  194:8   error  Found existsSync from package "node:fs" with non literal argument at index 0                                                                                        security/detect-non-literal-fs-filename
+  213:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  224:55  error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  533:59  error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  605:64  error  'registry' is defined but never used. Allowed unused args must match /^_/u                                                                                          @typescript-eslint/no-unused-vars
+  605:74  error  'catalogUtils' is defined but never used. Allowed unused args must match /^_/u                                                                                      @typescript-eslint/no-unused-vars
+  605:88  error  Async arrow function 'buildUtilsReport' has no 'await' expression                                                                                                   @typescript-eslint/require-await
+  634:21  error  Found existsSync from package "node:fs" with non literal argument at index 0                                                                                        security/detect-non-literal-fs-filename
+  634:46  error  Found statSync from package "node:fs" with non literal argument at index 0                                                                                          security/detect-non-literal-fs-filename
+  795:15  error  Unexpected any. Specify a different type                                                                                                                            @typescript-eslint/no-explicit-any
+  820:24  error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  833:11  error  Found existsSync from package "node:fs" with non literal argument at index 0                                                                                        security/detect-non-literal-fs-filename
+  833:34  error  Found statSync from package "node:fs" with non literal argument at index 0                                                                                          security/detect-non-literal-fs-filename
+  844:23  error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  848:8   error  'shouldSkip' is assigned a value but never used. Allowed unused vars must match /^_/u                                                                               @typescript-eslint/no-unused-vars
+  868:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  872:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  884:25  error  Found readFileSync from package "node:fs" with non literal argument at index 0                                                                                      security/detect-non-literal-fs-filename
+  885:11  error  Empty block statement                                                                                                                                               no-empty
+  901:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  919:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read                                                                          @typescript-eslint/prefer-optional-chain
+  944:2   error  Promises must be awaited, end with a call to .catch, end with a call to .then with a rejection handler or be explicitly marked as ignored with the `void` operator  @typescript-eslint/no-floating-promises
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/matcher/blocks.ts
+  20:10  error  'alignForms' is defined but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/matcher/control-flow.ts
+  132:7   error  'sumOf' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+  180:51  error  Unexpected any. Specify a different type                                          @typescript-eslint/no-explicit-any
+  181:16  error  Unexpected any. Specify a different type                                          @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/matcher/signature.ts
+  218:49  error  Unexpected any. Specify a different type                                                @typescript-eslint/no-explicit-any
+  219:21  error  Unexpected any. Specify a different type                                                @typescript-eslint/no-explicit-any
+  288:8   error  'rightValues' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/matcher/structure.ts
+  137:49  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  138:21  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  139:16  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/matcher/tree.ts
+  80:37  error  'opts' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+  80:43  error  Unexpected any. Specify a different type                                         @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/normalize/ast.ts
+  83:3  warning  '// eslint-disable-next-line no-multi-assign' has no effect because you have 'noInlineConfig' setting in your config
+  83:3  error    Unexpected 'eslint-disable' comment: 'eslint-disable-next-line no-multi-assign'                                       no-warning-comments
+  83:3  error    Unexpected 'eslint-disable-next-line' comment: 'eslint-disable-next-line no-multi-assign'                             no-warning-comments
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/normalize/candidate.ts
+  100:37  error  'config' is defined but never used. Allowed unused args must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/normalize/signature.ts
+   3:21  error  'filter' is defined but never used. Allowed unused vars must match /^_/u                    @typescript-eslint/no-unused-vars
+  16:46  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  26:34  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  27:46  error  Found non-literal argument to RegExp Constructor                                            security/detect-non-literal-regexp
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/normalize/tree.ts
+  77:6  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/overview.ts
+   94:2  error  Found renameSync from package "node:fs" with non literal argument at index 0,1              security/detect-non-literal-fs-filename
+  147:6  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/playgrounds/typescript.ts
+   173:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   259:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   260:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   344:36  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   463:11  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   509:36  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   531:36  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   914:67  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   920:61  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  1078:18  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  1142:30  error  'opts' is assigned a value but never used. Allowed unused vars must match /^_/u             @typescript-eslint/no-unused-vars
+  1152:8   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/cli-report.ts
+  15:16  error  'TIER' is defined but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/ast/text.ts
+  24:47  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  24:55  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/index.ts
+  35:32  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/signature/declaration.ts
+  81:14  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/signature/model.ts
+  86:7  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/signature/text.ts
+  18:57  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  18:65  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  23:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/matchers/structure/text.ts
+  13:63  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  13:71  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/notices.ts
+  31:55  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/output.ts
+  52:17  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  63:2   error  Found writeFileSync from package "node:fs" with non literal argument at index 0             security/detect-non-literal-fs-filename
+  64:2   error  Found renameSync from package "node:fs" with non literal argument at index 0,1              security/detect-non-literal-fs-filename
+  71:2   error  Found mkdirSync from package "node:fs" with non literal argument at index 0                 security/detect-non-literal-fs-filename
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/annotate.ts
+   92:7   error  'mark' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+  271:75  error  Unexpected any. Specify a different type                                         @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/collect.ts
+   27:22   error  'flowRarity' is defined but never used. Allowed unused vars must match /^_/u                @typescript-eslint/no-unused-vars
+   31:2    error  'ROW' is defined but never used. Allowed unused vars must match /^_/u                       @typescript-eslint/no-unused-vars
+   39:24   error  Prefer using a top-level type-only import instead of inline type specifiers                 import/consistent-type-specifier-style
+   55:6    error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  130:6    error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  192:18   error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  214:9    error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  388:8    error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  486:8    error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  590:110  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/diff.ts
+  99:13  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/folders.ts
+  3:10  error  'KIND' is defined but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/lanes/names.ts
+   16:42   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+   16:58   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+   16:71   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+   16:92   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+   16:109  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+   30:18   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  125:15   error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/lanes/param-types.ts
+   18:12  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   19:17  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   20:18  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   21:13  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   22:19  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+   29:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+   50:7   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  112:8   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  114:8   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/lanes/return-type.ts
+  20:12  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  21:17  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  22:18  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  23:13  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  24:13  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  25:15  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  26:19  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  81:40  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/lanes/returns.ts
+  15:44  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  15:60  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  15:73  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+  15:94  error  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/source.ts
+  25:11  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+  27:57  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  48:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/data/word.ts
+  23:6  error  Use the 'String#endsWith' method instead  @typescript-eslint/prefer-string-starts-ends-with
+  25:6  error  Use the 'String#endsWith' method instead  @typescript-eslint/prefer-string-starts-ends-with
+  27:9  error  Use the 'String#endsWith' method instead  @typescript-eslint/prefer-string-starts-ends-with
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/index.ts
+  23:2   error  Found mkdirSync from package "node:fs" with non literal argument at index 0      security/detect-non-literal-fs-filename
+  24:2   error  Found writeFileSync from package "node:fs" with non literal argument at index 0  security/detect-non-literal-fs-filename
+  26:29  error  Found statSync from package "node:fs" with non literal argument at index 0       security/detect-non-literal-fs-filename
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/src/App.tsx
+  1:20  error  Prefer using a top-level type-only import instead of inline type specifiers  import/consistent-type-specifier-style
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/src/ReportPage.tsx
+  2:46  error  Prefer using a top-level type-only import instead of inline type specifiers  import/consistent-type-specifier-style
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/report/user-report/src/screens.tsx
+  11:2  error  Prefer using a top-level type-only import instead of inline type specifiers  import/consistent-type-specifier-style
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/self-catalog.ts
+   39:29  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+   48:29  error  Found readFileSync from package "node:fs" with non literal argument at index 0              security/detect-non-literal-fs-filename
+   92:13  error  Found statSync from package "node:fs" with non literal argument at index 0                  security/detect-non-literal-fs-filename
+  102:11  error  Found statSync from package "node:fs" with non literal argument at index 0                  security/detect-non-literal-fs-filename
+  123:6   error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  139:69  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  184:11  error  Found statSync from package "node:fs" with non literal argument at index 0                  security/detect-non-literal-fs-filename
+  212:71  error  Unexpected any. Specify a different type                                                    @typescript-eslint/no-explicit-any
+  213:36  error  Found existsSync from package "node:fs" with non literal argument at index 0                security/detect-non-literal-fs-filename
+  218:70  error  Prefer using an optional chain expression instead, as it's more concise and easier to read  @typescript-eslint/prefer-optional-chain
+  227:3   error  Found mkdirSync from package "node:fs" with non literal argument at index 0                 security/detect-non-literal-fs-filename
+  228:3   error  Found writeFileSync from package "node:fs" with non literal argument at index 0             security/detect-non-literal-fs-filename
+
+/var/home/legion/Documents/fun/md-starter/packages/utils-uniqueness/utils.ts
+  12:10  error  'rawText' is assigned a value but never used. Allowed unused vars must match /^_/u  @typescript-eslint/no-unused-vars
+  12:19  error  'tree' is assigned a value but never used. Allowed unused vars must match /^_/u     @typescript-eslint/no-unused-vars
+  12:25  error  'ast' is assigned a value but never used. Allowed unused vars must match /^_/u      @typescript-eslint/no-unused-vars
+
+✖ 202 problems (201 errors, 1 warning)
+  57 errors and 0 warnings potentially fixable with the `--fix` option.
+
+ ELIFECYCLE  Command failed with exit code 1.
