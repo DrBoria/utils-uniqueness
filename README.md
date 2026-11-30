@@ -136,6 +136,7 @@ loads the options itself) refuses an unknown option key (`[utils-uniqueness] unk
 | `indexPath`      | `.turbo/md-code/file-index.jsonl`                        | The shared file index the per-file parser facts are read from and written to, relative to `root` (or absolute). `off` disables it and parses every file on every run                                                               |
 | `cache`          | `true`                                                   | Maintain the catalog automatically on every lint (self-catalog). `false` only reads the catalog from disk                                                                                                                           |
 | `warmIndex`      | `true`                                                   | On a cold index, ask for one detached `scripts/index-warm.mjs` run. `false` never asks                                                                                                                                              |
+| `memoryBudget`   | `512`                                                    | The heap a run may use, in megabytes. Above 80 % of it the facts it holds are flushed to the index, the parse program is dropped, and one line says so on stderr (`utils-uniqueness: flushed at 411 MB of 512 (index, a.ts)`). A budget, never a `--max-old-space-size` argument: the run measures itself against this number whatever the process was started with |
 | `knownDuplicates`| `[]`                                                     | Accepted duplicates: `[[globA, globB], ...]` pairs of file-set globs whose findings are not reported                                                                                                                                |
 | `compareAll`     | `false`                                                  | Compare every candidate with every canonical, not only with the folders to its left                                                                                                                                                |
 | `proposeFromLib` | `false`                                                  | Also suggest replacements from installed dependencies (needs the registry)                                                                                                                                                          |
@@ -253,6 +254,25 @@ stamp existed is re-parsed once).
   `weights` and `parts` do, and they are not part of the cache key.
 - **The rule never builds the index**: `cache: false` reads only the catalog on disk and never
   touches the index; `indexPath: false` (or `off`) parses files inline.
+
+### Index and memory
+
+The index is also what lets a run of any size stay inside a fixed heap, and the order is the
+same for the three `md-code` uniqueness tools:
+
+- **Facts go to the index, one file at a time.** A file is parsed, its utils are written to
+  that file's own record, and the source file is released before the next one is read — one
+  file's facts in memory, never the tree's.
+- **The parse program is dropped every 500 files.** Releasing a source file gives its text
+  back but not the node/checker layer the TypeScript parser keeps per file; that residue, not
+  the facts, is what grew a 10 000-file walk past a gigabyte. `releaseProject` throws the
+  whole program away and rebuilds it on the next file.
+- **The budget is a flush trigger.** The run measures itself against `memoryBudget` (the heap
+  Node was given, if no budget is configured) after every parsed file; above 80 % it flushes
+  what is pending, drops the program and prints one line. The line is the event, not a
+  postscript written on the way to the crash.
+- **Nothing here changes what is found**: the index is a cache, so a warm run and a cold one
+  produce the same facts and the same findings — the tests hold the two against each other.
 
 The self-catalog keeps the *catalog* fresh the same way: on every lint the rule walks
 `utilsFolder`, re-parses only the files whose mtime+size changed (per-file cache in

@@ -37,7 +37,7 @@ import {
 	toolFingerprint,
 	writeSection,
 } from "@md-code/utils/node/index-cache";
-import type { Json, SectionEntry } from "@md-code/utils/node/index-cache";
+import type { FileStamp, Json, SectionEntry } from "@md-code/utils/node/index-cache";
 
 import { parseFunctions, refreshFromDisk } from "./playgrounds/typescript";
 import { render } from "./report/errorTypes/codes";
@@ -245,4 +245,87 @@ const pruneFacts = (
 	return { marked: pruned.marked, dropped: pruned.dropped, warning };
 };
 
-export { factsFor, fingerprintFor, pruneFacts, SECTION_NAME, SECTION_VERSION };
+// ONE FILE AT A TIME. `factsFor` above answers for a whole list at once, so a warm run
+// of a 10 000-file workspace decodes 10 000 records into a Map and keeps every freshly
+// parsed descriptor in it until the last file — the shape that took a 1.2 GB heap on the
+// corpus run. This is the same section asked per file: the caller parses a file, hands
+// its facts over, and both the descriptor and the cached copy die with the iteration;
+// the writes land in batches, so a batch is the most this ever holds. Semantics are
+// `factsFor`'s: same staleness test, same stamps, same tombstones, same warnings.
+const FLUSH_FILES = 250;
+
+type FactsStream = {
+	// The facts stored for this file and still good (`facts: null` means parse it), and
+	// the stamp they must be written with — the plan's stat, taken before the read.
+	lookup: (abs: string) => { facts: Facts | null; stamp: FileStamp | undefined };
+	put: (abs: string, facts: Facts, stamp: FileStamp | undefined) => void;
+	pending: () => number;
+	flush: () => { written: number; bytes: number; warning: string | null };
+	// The last flush, with the tombstone prune `factsFor` also does.
+	finish: () => { written: number; bytes: number; warning: string | null };
+};
+
+// `null` means "no index for this run": the caller parses everything, as before.
+const factsStream = (config): FactsStream | null => {
+	const opened = openIndexSection({ root: config.root, option: config.index });
+	if (opened === null) return null;
+
+	const tool = fingerprintFor(config);
+	let entries: SectionEntry[] = [];
+	const totals = { written: 0, bytes: 0 };
+
+	const write = (drop: readonly string[]) => {
+		const result = writeSection<Facts>({
+			index: opened.handle,
+			file: opened.file,
+			name: SECTION_NAME,
+			v: SECTION_VERSION,
+			tool,
+			entries,
+			drop,
+		});
+		entries = [];
+		totals.written += result.written;
+		totals.bytes += result.bytes;
+		let warning: string | null = null;
+		if (result.warning !== null) {
+			if (first("write", opened.file)) {
+				warning = render(CODE.IndexWriteFailed, { path: opened.file, reason: result.warning });
+			}
+		} else if (result.compactionWarning !== null && first("compaction", opened.file)) {
+			warning = render(CODE.IndexCompactionDeferred, { path: opened.file, reason: result.compactionWarning });
+		}
+
+		return warning;
+	};
+
+	return {
+		lookup: (abs) => {
+			const plan = planSection<Facts>({
+				index: opened.handle,
+				name: SECTION_NAME,
+				v: SECTION_VERSION,
+				tool,
+				files: [abs],
+			});
+
+			return { facts: (plan.cached.get(abs) as Facts | undefined) ?? null, stamp: plan.stamps.get(abs) };
+		},
+		put: (abs, facts, stamp) => {
+			entries.push({ path: abs, facts, stamp });
+		},
+		pending: () => entries.length,
+		flush: () => {
+			const warning = entries.length === 0 ? null : write([]);
+
+			return { written: totals.written, bytes: totals.bytes, warning };
+		},
+		finish: () => {
+			const warning = write(opened.handle.tombstones());
+
+			return { written: totals.written, bytes: totals.bytes, warning };
+		},
+	};
+};
+
+export { factsFor, factsStream, FLUSH_FILES, fingerprintFor, pruneFacts, SECTION_NAME, SECTION_VERSION, strip as stripFacts };

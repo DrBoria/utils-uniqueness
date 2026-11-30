@@ -99,6 +99,28 @@ const releaseProject = () => {
 	fileCache = new Map();
 };
 
+// ONE FILE AT A TIME MEANS LETTING IT GO. The program is shared across files and must
+// be — a type imported from another file is only a type when the program can resolve
+// it — but every parsed file stays in it as an AST and as a checker unit, together with
+// its entry in `fileCache`, so a walk of a repository accumulates the repository. Dropping
+// the source file once its facts are taken is safe: module resolution reads from disk on
+// demand, so a later file that imports this one brings it back for exactly as long as
+// that question needs it.
+const releaseFile = (fileAbs) => {
+	if (project === null) return false;
+	const cached = fileCache.get(fileAbs);
+	if (cached) fileCache.delete(fileAbs);
+	const source = cached ?? project.getSourceFile(fileAbs);
+	if (!source) return false;
+	try {
+		project.removeSourceFile(source);
+
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 // Which `tsconfig.json` a file belongs to (the nearest one above it). Exposed so a
 // caller can parse files GROUPED BY CONFIG — the project is created per config and
 // dropped when the next one arrives, so the grouping decides how much of the tree
@@ -1315,6 +1337,7 @@ export {
 	parseFunctions,
 	parseParts,
 	refreshFromDisk,
+	releaseFile,
 	setLiveSource,
 	setTsConfig,
 	releaseProject,

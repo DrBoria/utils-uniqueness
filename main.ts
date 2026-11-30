@@ -15,12 +15,14 @@ import {
 	loadCatalog,
 } from "./config";
 import { walk, writeCatalog, slimRecord, dedupeAndSort } from "./utils";
-import { factsFor, pruneFacts } from "./index-facts";
+import { factsFor, factsStream, pruneFacts, stripFacts, FLUSH_FILES } from "./index-facts";
 import { canonicalRoot, compactIndex } from "@md-code/utils/node/index-cache";
 import { loadReportLayer } from "./overview";
 import {
 	parseFunctions,
 	parseParts,
+	refreshFromDisk,
+	releaseFile,
 	releaseProject,
 	setTsConfig,
 	tsConfigFor,
@@ -42,6 +44,7 @@ import { OUTCOME, TIER, SIMILAR_FANOUT_CAP, SIZE_RATIO, MIN_PART_CANON_NODES, CO
 import * as log from "./logger";
 import { say, warn, fail, crash, writeText, setQuiet, kb } from "./report/output";
 import { takeNotices, peekNotices } from "./report/notices";
+import { heapBudget, heapUsedMb, nearLimit, reportMemory } from "@md-code/utils/node/memory";
 
 const FILTERS = [dropUsages, dropNoStructure];
 
@@ -713,6 +716,83 @@ const buildUtilsReport = async (args, repoRoot, roots, config, registry, catalog
 	};
 };
 
+// ONE LINE, ONLY WHEN IT MATTERS: the budget (rule option `memoryBudget`, else the heap
+// the process was given) and how much of it this phase holds. Reported through the shared
+// memory module so all three tools say the same sentence in the same shape.
+const memoryCheck = (config, phase, file = null, counts = null) => {
+	const limitMb = heapBudget(config.memoryBudget);
+	const numbers = { usedMb: heapUsedMb(), limitMb };
+	if (!nearLimit(numbers)) return null;
+
+	return reportMemory({ ...numbers, tool: "utils-uniqueness", phase, file, counts });
+};
+
+// How often the streaming warm run throws the parser's program away. The program is
+// the size of everything read so far (its source files, their nodes and the checker's
+// answers about them) — measurably so: a 10 000-file walk held ~660 MB even with each
+// source file released after use. One program per 500 files keeps the residue tiny and
+// the rebuild (the ambient declarations, the next file's imports) off the critical path.
+const PROGRAM_RESET_FILES = 500;
+
+// `--index-only` without a catalog: walk the files, keep one file's facts at a time.
+const indexFactsOnly = (config, files, repoRoot) => {
+	const stream = factsStream(config);
+	let utils = 0;
+	let parsed = 0;
+	const failed: string[] = [];
+	for (const entry of files) {
+		const abs = path.isAbsolute(entry.file) ? entry.file : path.resolve(config.root, entry.file);
+		const known = stream ? stream.lookup(abs) : { facts: null, stamp: undefined };
+		if (known.facts !== null) {
+			// Cached and still good: the facts stay in the index, only their number is
+			// asked for, and the record itself dies with the lookup.
+			utils += (known.facts as unknown[]).length ?? 0;
+			continue;
+		}
+		let facts;
+		try {
+			// The index says this file changed since the cached facts were written: re-read
+			// it, or ts-morph hands back the SourceFile from the first parse.
+			refreshFromDisk(abs);
+			facts = parseFunctions(abs).map(stripFacts);
+			releaseFile(abs);
+		} catch (err) {
+			// Not written back, so the next run retries the file instead of caching a
+			// partial answer — the same contract `factsFor` keeps.
+			failed.push(entry.rel);
+			warn(render(CODE.ParseFailed, { path: entry.rel, reason: err && err.message ? err.message : err }));
+			continue;
+		}
+		parsed += 1;
+		utils += facts.length;
+		// The budget is a flush trigger here too: what is pending goes to the index when a
+		// batch is full and when the heap has reached 80 % of the budget — the line
+		// `memoryCheck` prints is that same event, not a postscript to it.
+		const atLimit = memoryCheck(config, "index", entry.rel, { files: parsed });
+		if (stream) {
+			stream.put(abs, facts, known.stamp);
+			if (atLimit !== null || stream.pending() >= FLUSH_FILES) {
+				const flushed = stream.flush();
+				if (flushed.warning) warn(flushed.warning);
+			}
+		}
+		// The whole program every `PROGRAM_RESET_FILES` files: releasing a source file
+		// gives its text back but not the node and checker layer ts-morph keeps per file,
+		// and that residue was ~660 MB of a 10 000-file walk (`releaseFile` above already
+		// drops the file itself, which is what keeps the peak between resets flat).
+		if (parsed % PROGRAM_RESET_FILES === 0) releaseProject();
+	}
+	if (stream) {
+		const finished = stream.finish();
+		if (finished.warning) warn(finished.warning);
+	}
+	const pruned = pruneFacts(config, files);
+	if (pruned && pruned.warning) warn(pruned.warning);
+	void repoRoot;
+
+	return { utils, parsed, failed: failed.length };
+};
+
 const main = async () => {
 	const args = parseArgs(process.argv.slice(2));
 	if (args.help) {
@@ -855,6 +935,28 @@ const main = async () => {
 	// (wrong exts, an ignoreDirs entry that swallows everything) is a config error.
 	// Checked before the catalog is written, so a failed run leaves no artifact.
 	if (canonFiles.length === 0) fail(render(CODE.NoFilesFound, { roots: roots.join(", ") }));
+	// THE WARM RUN DOES NOT NEED THE FUNNEL. A bare `--index-only` exists to fill the
+	// index, and the only thing it ever did with the parsed candidates was count them:
+	// `parseUtils` built every candidate, kept every descriptor in one Map and the whole
+	// file list's facts in another, and the run died at 1.2 GB on a 10 000-file corpus
+	// with nothing but the index to show for it. This path parses ONE file at a time,
+	// hands its facts to the index and lets them go (see `factsStream`); `--out` still
+	// asks for the catalog, which is the full funnel, so that case is untouched.
+	if (args.indexOnly && !(args.out && !args.files?.length)) {
+		const written = indexFactsOnly(config, canonFiles, repoRoot);
+		say(
+			`index-only: wrote (index only: no catalog written) (${written.utils} util(s), ${canonFiles.length} file(s) scanned)`,
+		);
+		const compacted = compactIndex({ root: config.root, option: config.index });
+		if (compacted && compacted.warning) warn(compacted.warning);
+		else if (compacted && compacted.after < compacted.before) {
+			say(`index-only: compacted ${compacted.before} → ${compacted.after} bytes`);
+		}
+		log.flush();
+
+		return;
+	}
+
 	const final = dedupeAndSort(parseUtils(canonFiles, config).map((u) => slimRecord(u, repoRoot)));
 
 	// --index-only: the corpus pass above IS the job — `parseUtils` is what writes this

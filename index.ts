@@ -88,6 +88,9 @@ const createRule = (tier) => {
 						catalogPath: { type: "string", description: "Deprecated alias of `exportPath`." },
 						parts: { type: "boolean" },
 						weights: { type: "object" },
+						// The heap this tool plans for, in MB (default 512): it decides WHEN a run
+						// flushes to the index and says so on stderr, never what it finds.
+						memoryBudget: { type: "number" },
 						thresholds: { type: "object" },
 						utilsFolder: { type: "array" },
 						include: { type: "array" },

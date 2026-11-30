@@ -95,6 +95,15 @@ const assertThresholdKeys = (thresholds) => {
 // An option this rule does not know is a configuration mistake, not a
 // default: silently ignoring it is how a repository ends up with a report whose
 // lanes weigh nothing while the comparator decided on its own defaults.
+// THE HEAP A RUN PLANS FOR. The brief this option comes from is per tool: half a
+// gigabyte, which is what an editor's single ESLint process has to fit three tools,
+// their pages and TypeScript into. A script that never passes `--max-old-space-size`
+// still gets a heap of gigabytes, so the process's own limit is the wrong number to
+// measure against — it says "plenty of room" right up to the flush line. `memoryBudget`
+// is that number, in MB; the shared `heapBudget` falls back to the heap Node was given
+// for a caller that has none.
+const DEFAULT_MEMORY_BUDGET = 512;
+
 const KNOWN_OPTIONS = [
 	"cache",
 	"catalog",
@@ -111,6 +120,9 @@ const KNOWN_OPTIONS = [
 	"indexPath",
 	"knownDuplicates",
 	"limits",
+	// The heap this tool may use before it starts handing work to disk, in MB. Not a
+	// result-shaping option: it decides WHEN the run flushes, never what it finds.
+	"memoryBudget",
 	"overviewPath",
 	"parts",
 	"proposeFromLib",
@@ -141,6 +153,14 @@ const checkOptions = (o: Record<string, unknown>) => {
 		throw new Error(
 			`[utils-uniqueness] unknown option(s): ${unknown.join(", ")}.\n` + `Known options:\n${KNOWN_OPTIONS.join(", ")}`,
 		);
+	}
+	if (o.memoryBudget !== undefined) {
+		const budget = o.memoryBudget;
+		if (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0) {
+			throw new Error(
+				`[utils-uniqueness] memoryBudget must be a positive number of megabytes (got ${JSON.stringify(budget)}).`,
+			);
+		}
 	}
 	if (o.weights && typeof o.weights === "object") {
 		const weights = o.weights as Record<string, unknown>;
@@ -191,6 +211,9 @@ const normalizeOptions = (opts, anchorFile = null) => {
 		// looking identical. Resolved against `root`; discovery from the nearest
 		// tsconfig is the fallback when it is not given.
 		tsconfig: o.tsconfig ? path.resolve(root, String(o.tsconfig)) : null,
+		// The heap budget this run measures itself against, in MB (null = the heap the
+		// process was given). See `memoryCheck`: it only decides when to say so.
+		memoryBudget: typeof o.memoryBudget === "number" ? o.memoryBudget : DEFAULT_MEMORY_BUDGET,
 		registry: o.registry || null,
 		registryPath: o.registryPath || "reports/utils-registry.json",
 		catalog: o.catalog || null,
@@ -422,6 +445,7 @@ const loadCatalog = (config) => loadOptionalJson(config.catalog, config.exportPa
 export {
 	RULE_NAME,
 	RULE_SHORT,
+	DEFAULT_MEMORY_BUDGET,
 	DEFAULT_EXTS,
 	DEFAULT_IGNORE_DIRS,
 	DEFAULT_ROOT_MARKERS,
