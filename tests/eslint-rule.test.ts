@@ -133,10 +133,15 @@ describe("ESLint rule (createRule) — the path no CLI test covers", () => {
 		expect(part).toBeDefined();
 	});
 
-	it("is silent when the catalog is missing (rule degrades off, not an error)", () => {
+	it("degrades to one indexNotBuilt message when no catalog can be read — never a silent pass", () => {
 		const missing = path.join(repoRoot, "reports", "no-such-catalog.json");
-		const messages = runRule("tests/duplicates/numberDups.ts", baseOptions({ catalogPath: missing }));
+		// `cache: false`: nothing maintains the catalog, so a missing file stays
+		// missing. (With the default cache the RULE builds it — `refreshCatalog` — and
+		// then there is a catalog to check against, which is the whole point of the
+		// self-maintained artefact.)
+		const messages = runRule("tests/duplicates/numberDups.ts", baseOptions({ catalogPath: missing, cache: false }));
 
-		expect(messages).toEqual([]);
+		expect(messages).toHaveLength(1);
+		expect(messages[0].messageId).toBe("indexNotBuilt");
 	});
 });

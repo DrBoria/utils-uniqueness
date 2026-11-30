@@ -92,12 +92,87 @@ const assertThresholdKeys = (thresholds) => {
 	);
 };
 
+// An option this rule does not know is a configuration mistake, not a
+// default: silently ignoring it is how a repository ends up with a report whose
+// lanes weigh nothing while the comparator decided on its own defaults.
+const KNOWN_OPTIONS = [
+	"cache",
+	"catalog",
+	"catalogPath",
+	"compareAll",
+	"exclude",
+	"exportPath",
+	"exts",
+	"ignoreDirs",
+	"include",
+	// not an option but the name a NORMALIZED config gives the resolved index
+	// path, and callers re-normalize a config object. Same value, same meaning.
+	"index",
+	"indexPath",
+	"knownDuplicates",
+	"limits",
+	"overviewPath",
+	"parts",
+	"proposeFromLib",
+	"proposeUtils",
+	"registry",
+	"registryPath",
+	"root",
+	"rootMarkers",
+	"thresholds",
+	"tsconfig",
+	"utilsFolder",
+	"warmIndex",
+	"weights",
+];
+// The lanes a weight may name — the four signals the comparator averages — plus
+// `evidence`, which is not a lane but a map of per-kind reliabilities
+// (`weights.evidence: { type: 0.3 }`), so its values are validated one level down.
+const WEIGHT_KEYS = ["signature", "structure", "ast", "controlFlow"];
+const checkWeight = (label: string, value: unknown) => {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+		throw new Error(`[utils-uniqueness] ${label} must be a number from 0 to 1 (got ${JSON.stringify(value)}).`);
+	}
+};
+
+const checkOptions = (o: Record<string, unknown>) => {
+	const unknown = Object.keys(o).filter((key) => !KNOWN_OPTIONS.includes(key));
+	if (unknown.length > 0) {
+		throw new Error(
+			`[utils-uniqueness] unknown option(s): ${unknown.join(", ")}.\n` + `Known options:\n${KNOWN_OPTIONS.join(", ")}`,
+		);
+	}
+	if (o.weights && typeof o.weights === "object") {
+		const weights = o.weights as Record<string, unknown>;
+		const bad = Object.keys(weights).filter((key) => key !== "evidence" && !WEIGHT_KEYS.includes(key));
+		if (bad.length > 0) {
+			throw new Error(
+				`[utils-uniqueness] unknown weights key(s): ${bad.join(", ")}.\n` +
+					`A weight is the say of one signal in the match. Available weights keys:\n${WEIGHT_KEYS.join(", ")}`,
+			);
+		}
+		for (const [lane, value] of Object.entries(weights)) {
+			if (lane !== "evidence") {
+				checkWeight(`weights.${lane}`, value);
+				continue;
+			}
+			if (!value || typeof value !== "object" || Array.isArray(value)) {
+				throw new Error(`[utils-uniqueness] weights.evidence must be an object of per-kind weights like { type: 0.3 }.`);
+			}
+			for (const [kind, worth] of Object.entries(value as Record<string, unknown>)) {
+				checkWeight(`weights.evidence.${kind}`, worth);
+			}
+		}
+	}
+};
+
 // `anchorFile` is the file this run is ABOUT: the linted file for the rule, the
 // config file for the CLI. The canon root is discovered from it, never from
 // process.cwd() — in the editor the cwd is wherever the ESLint server happened to
 // be started, which is not the project the reported file belongs to.
 const normalizeOptions = (opts, anchorFile = null) => {
 	const o = opts && typeof opts === "object" ? opts : {};
+	checkOptions(o);
 	const rootMarkers = o.rootMarkers || DEFAULT_ROOT_MARKERS;
 	const anchor = anchorFile ? findRepoRoot(path.dirname(path.resolve(anchorFile)), rootMarkers) : null;
 	// A consumer project need not be a git checkout: the marker walk can find
@@ -149,7 +224,7 @@ const normalizeOptions = (opts, anchorFile = null) => {
 		// The shared file index the per-file facts come from. `null` — the default —
 		// is `<root>/.turbo/md-code/file-index.jsonl`; `"off"` parses every file on
 		// every run, exactly as before.
-		index: o.indexPath === undefined ? null : o.indexPath,
+		index: o.indexPath === undefined ? (typeof o.index === "string" ? o.index : null) : o.indexPath,
 	};
 };
 
