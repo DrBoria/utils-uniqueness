@@ -13,8 +13,13 @@ export interface Route {
 export const ROUTES: readonly Route[] = [
 	{ key: "summary", label: "Summary" },
 	{ key: "folders", label: "By folder" },
-	{ key: "findings", label: "Findings" },
-	{ key: "groups", label: "By similarity", nav: false },
+	// The four sections of the catalog, in the order a reader walks them: what the
+	// rule printed, the groups it measured, the parts it could suggest, and the
+	// pairs it measured and then removed.
+	{ key: "duplicates", label: "Duplicates" },
+	{ key: "groups", label: "Group of duplicates" },
+	{ key: "partials", label: "Partials" },
+	{ key: "filtered", label: "Filtered" },
 	{ key: "pair", label: "Pair", nav: false },
 ];
 

@@ -7,10 +7,10 @@
 // templates live with the rest of the wording; the floors are read from
 // `GATE_LIMITS` so the sentence can never quote a number the engine no longer
 // uses.
-
-import { VETO, GATE_LIMITS } from "@md-code/utils-uniqueness/constants";
 import { PHRASES, fill } from "./phrases";
 import { num } from "./format";
+import { GATE_LIMITS } from "@md-code/utils-uniqueness/config/defaults";
+import { VETO } from "@md-code/utils-uniqueness/constants";
 
 const floor = (value) => value.toFixed(2);
 

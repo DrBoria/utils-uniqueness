@@ -1,0 +1,16 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "controlFlow"
+		},
+		{
+			"path": "a.ts",
+			"line": 7,
+			"code": "duplicate",
+			"topSign": "structure"
+		}
+	]
+}

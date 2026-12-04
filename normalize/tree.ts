@@ -1,13 +1,8 @@
 "use strict";
 
 import { pipe, map } from "remeda";
-import {
-	STRUCTURAL_KINDS,
-	DECLARING_KINDS,
-	RENAMED_KINDS,
-	SIDE_EFFECTS,
-	STRUCTURE_BY_SIZE_NODES,
-} from "@md-code/utils-uniqueness/constants";
+import { STRUCTURE_BY_SIZE_NODES } from "@md-code/utils-uniqueness/config/defaults";
+import { STRUCTURAL_KINDS, DECLARING_KINDS, RENAMED_KINDS, SIDE_EFFECTS } from "@md-code/utils-uniqueness/constants";
 
 // ── THE TREE, READ FOUR WAYS ───────────────────────────────────────────────
 //

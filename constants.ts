@@ -28,6 +28,7 @@ import { createPairTable } from "@md-code/utils/algos";
 //   11  Diff: row types and per-row marks
 //   12  Diff and overview limits
 //   13  Run: outcomes, filters, repairs, tones
+//   14  Index states, build phases and rule identity
 //
 // Values are plain strings/numbers on purpose: they travel in JSON to the page
 // and are printed in reports, so they must read well.
@@ -46,8 +47,8 @@ const SIGNAL_ORDER = Object.freeze(Object.values(SIGNAL));
 // The TIER IS the ESLint severity word. The config thresholds are
 // `thresholds.error` / `thresholds.warn`; the ESLint rule reports an error-tier
 // finding at severity 2 and a warn-tier one at severity 1; the report badges say
-// Error (red) / Warning (yellow). There is no "duplicate"/"similar" tier — those
-// words are the KINDS of finding (what it is), not the severity (how loud it is).
+// Error (red) / Warning (yellow). The tier is ONLY the severity: what the
+// finding IS (its geometry) is the separate KIND word.
 const TIER = Object.freeze({
 	Error: "error",
 	Warn: "warn",
@@ -72,13 +73,13 @@ const VETO = Object.freeze({
 	NoInterface: "noInterface",
 	PartAstFloor: "partAstFloor",
 	// The pair matched, but with too FEW pieces to call it a verdict: one or two
-	// repeating matched elements can never make a duplicate (or even a similar
+	// repeating matched elements can never make a duplicate (or even a warn-tier
 	// finding) — evidence needs MASS, not share.
 	ThinEvidence: "thinEvidence",
 });
 
 // The gates that apply to the DUPLICATE tier only; the last three apply to the
-// similar tier and are listed separately so the decision reads as two rules
+// warn tier and are listed separately so the decision reads as two rules
 // instead of one list with a comment.
 const DUPLICATE_GATES = Object.freeze([
 	VETO.Small,
@@ -94,100 +95,14 @@ const SIMILAR_GATES = Object.freeze([VETO.NoInterface, VETO.PartAstFloor, VETO.T
 // ═══ 4. Weights, thresholds, gate limits ════════════════════════════════════
 // The four groups are weighted and averaged; the result is tiered against the
 // two thresholds. A gate below is a limit that can veto a high score.
-const DEFAULT_WEIGHTS = Object.freeze({
-	[SIGNAL.Signature]: 0.2,
-	[SIGNAL.Structure]: 0.3,
-	[SIGNAL.Ast]: 0.35,
-	[SIGNAL.ControlFlow]: 0.25,
-});
-
-const DEFAULT_THRESHOLDS = Object.freeze({
-	// 0.75: measured on the engine's own corpus after every group became EVIDENCE
-	// (`1 - (1-w)^n` per matched kind, combined). The confidence histogram of 545
-	// findings is 0.60–0.69 → 101, 0.70–0.79 → 283, 0.80–0.89 → 113, 0.90+ → 48;
-	// 0.75 cuts the band where four weak groups merely average out, and keeps every
-	// pair on which several groups AGREE. Set `thresholds` in the ESLint config to
-	// override it.
-	[TIER.Error]: 0.75,
-	// 0.65: the useful floor. Below it the groups disagree more than they agree.
-	[TIER.Warn]: 0.65,
-});
-
-const GATE_LIMITS = Object.freeze({
-	// A body with fewer nodes than this is a stub / passthrough: it may be
-	// similar, never a duplicate.
-	MIN_DUPLICATE_NODES: 6,
-	// Short bodies (up to this many nodes) are so coarse that a duplicate verdict
-	// needs near-perfect agreement instead of the normal threshold.
-	SHORT_BODY_NODES: 8,
-	SHORT_BODY_DUPLICATE_CONFIDENCE: 0.95,
-	// The AST group must agree at least this much for a duplicate verdict: below
-	// it the bodies simply do not look alike, whatever the coarse groups say.
-	AST_VETO_THRESHOLD: 0.75,
-	// The same floor for a PARTIAL candidate (a block, no signature of its own).
-	PART_AST_FLOOR: 0.5,
-	// `find(...)` lookups and template one-liners share one skeleton, so their
-	// AST bar is higher — the skeleton carries no information there.
-	FIND_LOOKUP_AST_VETO: 0.85,
-	TEMPLATE_AST_VETO: 0.85,
-	// A different RETURN KIND means inverse operations (parse vs format): the
-	// verdict needs near-perfect agreement to survive it.
-	RETURN_ROLE_VETO_CONFIDENCE: 0.9,
-	// Interfaces that share nothing, on a small body, are a shape coincidence.
-	NO_INTERFACE_SIGNATURE: 0.3,
-	NO_INTERFACE_MAX_NODES: 12,
-	// Evidence MASS a pair must accumulate before any verdict at all. Three
-	// independent matched pieces is the floor: one or two repeating matched
-	// elements (a one-bin one-liner, a single call skeleton) never make a finding,
-	// however perfectly they correspond.
-	MIN_EVIDENCE_PIECES: 3,
-});
-
 // ═══ 4b. Evidence arithmetic limits ══════════════════════════════════════════
 // The coefficients the evidence maths uses. They are LIMITS, not weights, so they
 // live here next to the thresholds — and, like `weights.evidence`, any of them can
 // be overridden from the ESLint config: `limits: { CONTRA_MULTIPLIER: 2 }`. The
 // matchers read them from the options they are handed; these are the defaults.
-const EVIDENCE_LIMITS = Object.freeze({
-	// An unmatched observation refutes `CONTRA_MULTIPLIER` × its reliability: one
-	// contradiction outweighs one confirmation.
-	CONTRA_MULTIPLIER: 2.5,
-	// `contraEvidence` amplifies by how MANY refutations there are: `1 + N / AMPLIFIER_COUNT`.
-	AMPLIFIER_COUNT: 20,
-	// A same-kind RUN of observations decays geometrically by this factor per step.
-	RUN_DECAY: 0.5,
-	// Control flow: the rarest flow kind, the ceiling a region's average rarity is read against.
-	RARITY_CEILING: 3,
-	// The AST group: one unmatched foreign piece refutes at this fraction of a match.
-	AST_UNMATCHED_WEIGHT: 0.01,
-	// Structure rarity: `max(FLOOR, clamp01((total / frequency) / SPREAD) * GAIN)`.
-	RARITY_FLOOR: 1,
-	RARITY_SPREAD: 4,
-	RARITY_GAIN: 2.5,
-	// The damped verdict: `score = P / (1 + (C / VERDICT_K) ^ VERDICT_BETA)`.
-	//
-	// Derivation (P is the confirmed evidence, C the refutation, both ≥ 0):
-	//   · C = 0        → 1, so verdict(P, 0) = P exactly (confirmed, never more);
-	//   · C → 0⁺       → 1 continuously, so a hair of refutation barely moves P
-	//                    (C = 0.001 changes a score by well under 1%);
-	//   · small C      → the loss is ~(C/K)^β, tiny: C = 0.1 loses ≈0.2% of P;
-	//   · C = 1        → ratio 1/(1+(1/K)^β) ≈ 0.339 ≤ 0.35 (a strong refutation crushes);
-	//   · C → ∞        → 0, and the form is strictly decreasing, so the verdict is
-	//                    MONOTONE NON-INCREASING in C for every fixed P.
-	// The anchor A (P = saturate(6, 0.2) = 0.7379, C = 0.525) lands at 0.575, in
-	// the 0.55–0.65 target band. K = 0.8, β = 3 satisfy every constraint: gentle at
-	// small C, crushing at C ≥ 1, continuous at 0.
-	VERDICT_K: 0.8,
-	VERDICT_BETA: 3,
-});
-
 // ═══ 5. Trash detection ══════════════════════════════════════════════════════
 // A valueless one-liner (a status compared to a literal) should be inlined, not
 // extracted. The score is 0-95; these are the two cuts.
-const TRASH_THRESHOLD = 70;
-const SUSPICIOUS_THRESHOLD = 40;
-const MAX_TRASH_DEPTH = 4;
-const MAX_TRASH_NODES = 12;
 // A predicate name (is/has/can/should) over a status-like field is a bonus, not a
 // gate — but both lists are vocabulary, so they live here.
 const PREDICATE_NAME_RE = /^(is|has|can|should)[A-Z]/;
@@ -474,65 +389,88 @@ const SIDE_EFFECTS = Object.freeze([
 
 // Above this many nodes a body's shape is not a coincidence, whatever kinds it
 // contains — the second reason `structure()` says "present".
-const STRUCTURE_BY_SIZE_NODES = 12;
-
 // ═══ 6. Clustering and pair limits ═══════════════════════════════════════════
-// How similar two bodies must be before they are compared / clustered at all.
-const SIZE_RATIO = 3; // a body more than 3x longer cannot be a copy of another
-const MIN_PART_CANON_NODES = 1;
-const MIN_PART_STATEMENTS = 3; // a partial duplicate is at least this long
-const SIMILAR_FANOUT_CAP = 2; // a local util reports at most N "similar" canons
-const MIN_STRUCTURE_NODES = 6; // drop-no-structure: below this a body is trivial
-const MIN_TRASH_CLUSTER = 1; // a singleton one-liner is still trash
-const DEFAULT_PAIR_FLOOR = 0.6; // app-pairs: mutual copies start here
-const MIN_APP_CLUSTER = 2; // cross-file copies need at least this many members
-const AST_COPY_FLOOR = 0.8; // app-pairs: "copy" (not just "similar") needs this
-const MIN_COPY_PARAMS = 1; // app-pairs: a copy must take parameters
-const DEFAULT_MIN_CLUSTER = 3; // missing-util: locals matching one canon
-const MIN_PAIR_FLOOR = 0.7; // missing-util: a member must match this well
-const CANON_CONF_FLOOR = 0.4; // missing-util: ignore a barely-related canon
-
+// How close two bodies must be before they are compared / clustered at all.
 // ═══ 7. Scan defaults ════════════════════════════════════════════════════════
-const DEFAULT_EXTS = Object.freeze([".ts", ".tsx", ".js", ".jsx"]);
-const DEFAULT_IGNORE_DIRS = Object.freeze(["node_modules", "dist", "build", "out", "coverage"]);
-const DEFAULT_ROOT_MARKERS = Object.freeze([".git"]);
-const DEFAULT_TEST_EXCLUDES = Object.freeze([
-	"**/*.test.*",
-	"**/*.spec.*",
-	"**/*.e2e.*",
-	"**/*.stories.*",
-	"**/e2e/**",
-]);
-
 // ═══ 7b. Rule identity and config file names ════════════════════════════════
-const RULE_NAME = "md-code/utils-uniqueness";
-const RULE_SHORT = "md-code";
-// Where the rule's options are read from, in priority order.
-const FLAT_CANDIDATES = Object.freeze([
-	"md-code-utils-uniqueness.config.js",
-	"eslint.config.js",
-	"eslint.config.mjs",
-	"eslint.config.cjs",
-	"eslint.config.ts",
-]);
-const LEGACY_CANDIDATES = Object.freeze([
-	".eslintrc.js",
-	".eslintrc.cjs",
-	".eslintrc.json",
-	".eslintrc.yaml",
-	".eslintrc.yml",
-]);
+// The tool's name IS the rule name and the artifacts are named after it: a reader
+// who sees `utils.sqlite` must be able to find the rule that wrote it.
+const TOOL = "utils-uniqueness";
+const PLUGIN = "md-code-utils";
+const RULE_ID = `${PLUGIN}/${TOOL}`;
+const INDEX_FILE = "utils.sqlite";
+const CATALOG_FILE = "utils-catalog.json";
 
+// Where the index lives: a cache folder inside the linted project.
+const INDEX_DIR = `node_modules/.cache/md-code/${TOOL}`;
+
+// Where the catalog and the page go: one folder at the project root.
+const REPORTS_DIR = "reports";
+// The width of every hash this tool writes into the index; the width is the
+// tool's storage decision and is handed to `@md-code/utils/hash` and
+// `@md-code/utils/hash/node` as an argument.
+const HASH_CHARS = 16;
+
+// The entry script this package treats as "the CLI" (a rule may block its own
+// thread only there), the probe file the ignore question is asked about, and the
+// `files` pattern that matches every path — the floor that turns "no config"
+// into "an ignore pattern matched". All three are read by `corpus.ts`.
+const ESLINT_SCRIPT = "eslint.js";
+const PROBE_FILE = "probe.ts";
+const ANY_PATH = "**";
+
+// The folders ESLint itself never lints — the scope walk skips them by name,
+// before any config call — and the file suffix list that keeps every file the
+// walk meets (an empty suffix matches every name). Read by `corpus.ts`.
+const SCOPE_SKIP_DIRS: readonly string[] = Object.freeze(["node_modules", ".git"]);
+const SCOPE_FILE_SUFFIXES: readonly string[] = Object.freeze([""]);
+
+
+// ═══ 7c. Index states ═══════════════════════════════════════════════════════
+// The index is a cache with a lifecycle, and every reader (the rule, the wait
+// loop, the report) asks the same question: is it usable yet? The answer is one
+// of these words — never a hand-written string, or a typo would read as "no
+// index at all" and silently rebuild on every lint.
+const INDEX_STATES = Object.freeze(["building", "ready", "failed"] as const);
+type IndexState = (typeof INDEX_STATES)[number];
+// `cold` is an index file that was never written (or was written by an older
+// version). There is no `timeout`: a build is waited for until it signals.
+type EnsureState = IndexState;
+const STATE_COLD = "cold";
+const [STATE_BUILDING, STATE_READY, STATE_FAILED] = INDEX_STATES;
+const STATE = Object.freeze({
+	Building: STATE_BUILDING,
+	Ready: STATE_READY,
+	Failed: STATE_FAILED,
+	Cold: STATE_COLD,
+} as const);
+const isIndexState = (value: string): value is IndexState => INDEX_STATES.includes(value as IndexState);
+
+// ESLint's own severities: an error-tier finding is reported at 2, a warn-tier
+// one at 1. The numbers are ESLint's, not ours, so they live beside the tiers.
+const SEVERITY = Object.freeze({ Error: 2, Warn: 1 });
+
+// The order of a build. `stage` is stored in the index so a waiting lint can say
+// WHAT it is waiting for; a hand-written stage string would make the progress
+// column unreadable as soon as one of them was renamed.
+const PHASE = Object.freeze({
+	Scope: "scope",
+	Normalize: "normalize",
+	Features: "features",
+	Compare: "compare",
+	Findings: "findings",
+	Report: "report",
+});
+// Where the rule's options are read from, in priority order.
 // ═══ 8. Library registry budgets ═════════════════════════════════════════════
 // `proposeFromLib` parses installed .d.ts files; these keep a lint under a second.
-const MAX_LIBS = 80;
-const MAX_EXPORTS_PER_LIB = 2000;
-const BUDGET_MS = 30000;
-
 // ═══ 9a. Findings: kinds ═════════════════════════════════════════════════════
 const KIND = Object.freeze({
 	Duplicate: "duplicate",
-	Similar: "similar",
+	// Legacy ALIAS only: the report's `explain()` display string still reads this
+	// key, and it must never be a third kind. It is the same `duplicate` kind; the
+	// list below de-duplicates the values, so no chip or count is ever doubled.
+	Similar: "duplicate",
 	Part: "part",
 	Missing: "missing",
 	Cluster: "cluster",
@@ -541,7 +479,7 @@ const KIND = Object.freeze({
 });
 
 // The kinds in reading order — a report that lists them never invents an order.
-const KIND_LIST = Object.freeze(Object.values(KIND));
+const KIND_LIST = Object.freeze([...new Set(Object.values(KIND))]);
 
 // ═══ 9a2. Severity of each finding KIND ═════════════════════════════════════
 // A KIND says WHAT the finding is (a copy, a missing util, a trash one-liner);
@@ -551,7 +489,6 @@ const KIND_LIST = Object.freeze(Object.values(KIND));
 //   trash  → warn  (a recommendation to inline a valueless one-liner, not a copy).
 const KIND_SEVERITY = Object.freeze({
 	[KIND.Duplicate]: TIER.Error,
-	[KIND.Similar]: TIER.Warn,
 	[KIND.Part]: TIER.Error,
 	[KIND.Missing]: TIER.Warn,
 	[KIND.Cluster]: TIER.Error,
@@ -565,7 +502,6 @@ const severityOf = (kind) => KIND_SEVERITY[kind] ?? TIER.Warn;
 // ═══ 9b. Findings: codes (every sentence has one) ════════════════════════════
 const CODE = Object.freeze({
 	Duplicate: "duplicate",
-	Similar: "similar",
 	PartDuplicate: "partDuplicate",
 	MissingUtil: "missingUtil",
 	CrossFileCopy: "crossFileCopy",
@@ -582,7 +518,6 @@ const CODE = Object.freeze({
 	OptionValue: "optionValue",
 	OptionInvalid: "optionInvalid",
 	UnknownArgument: "unknownArgument",
-	NoScanRoots: "noScanRoots",
 	RootsMissing: "rootsMissing",
 	NoFilesFound: "noFilesFound",
 	RepoRootConflict: "repoRootConflict",
@@ -625,12 +560,6 @@ const ROW = Object.freeze({
 });
 
 // ═══ 12. Diff, code reading and overview limits ═════════════════════════════
-const DIFF_CONTEXT = 3; // unchanged lines kept around a change before folding
-const MAX_WORD_TOKENS = 400; // above this a changed line is not word-diffed
-const MAX_EXPANSIONS = 10; // nested callee diffs collected per pair
-const MAX_EXPANSIONS_PER_PAIR = 4; // ... and kept in the payload
-const EXPANSION_MIN_CONFIDENCE = 0.6; // below this a pair gets no expansions
-
 // How a source line is cut into comparable words (identifiers, runs of space, and
 // single punctuation marks) — the word diff highlights inside a changed line.
 // NOT frozen: a global regex carries `lastIndex`, so freezing it breaks `match`.
@@ -764,95 +693,4 @@ const TONE = Object.freeze({
 	Off: "off",
 });
 
-export {
-	// 1-3: names
-	SIGNAL,
-	SIGNAL_ORDER,
-	TIER,
-	THRESHOLD_KEY_MEANINGS,
-	VETO,
-	DUPLICATE_GATES,
-	SIMILAR_GATES,
-	// 4-8: numbers and kind vocabulary, grouped
-	DEFAULT_WEIGHTS,
-	DEFAULT_THRESHOLDS,
-	GATE_LIMITS,
-	EVIDENCE_LIMITS,
-	TRASH_THRESHOLD,
-	SUSPICIOUS_THRESHOLD,
-	MAX_TRASH_DEPTH,
-	MAX_TRASH_NODES,
-	PREDICATE_NAME_RE,
-	STATUS_FIELDS,
-	BRANCH_KINDS,
-	PREDICATE_KINDS,
-	COMPARISON_OPS,
-	LOGICAL_OPS,
-	TRASH_OPS,
-	EXPRESSION_KINDS,
-	JSX_KINDS,
-	STATEMENT_KINDS,
-	AST_KINDS,
-	STRUCTURAL_KINDS,
-	FLOW_KINDS,
-	FLOW_RARITY,
-	flowRarity,
-	flowWord,
-	DECLARING_KINDS,
-	RENAMED_KINDS,
-	INTERCHANGEABLE_KINDS,
-	isInterchangeable,
-	partnersOf,
-	kindsOfFamily,
-	baseKind,
-	SIDE_EFFECTS,
-	STRUCTURE_BY_SIZE_NODES,
-	SIZE_RATIO,
-	MIN_PART_CANON_NODES,
-	MIN_PART_STATEMENTS,
-	SIMILAR_FANOUT_CAP,
-	MIN_STRUCTURE_NODES,
-	MIN_TRASH_CLUSTER,
-	DEFAULT_PAIR_FLOOR,
-	MIN_APP_CLUSTER,
-	AST_COPY_FLOOR,
-	MIN_COPY_PARAMS,
-	DEFAULT_MIN_CLUSTER,
-	MIN_PAIR_FLOOR,
-	CANON_CONF_FLOOR,
-	DEFAULT_EXTS,
-	DEFAULT_IGNORE_DIRS,
-	DEFAULT_ROOT_MARKERS,
-	DEFAULT_TEST_EXCLUDES,
-	RULE_NAME,
-	RULE_SHORT,
-	FLAT_CANDIDATES,
-	LEGACY_CANDIDATES,
-	MAX_LIBS,
-	MAX_EXPORTS_PER_LIB,
-	BUDGET_MS,
-	// 9-13: findings, sides, diff, run
-	KIND,
-	KIND_LIST,
-	KIND_SEVERITY,
-	severityOf,
-	CODE,
-	WARN_PREFIX,
-	SIDE,
-	MARK,
-	ROW,
-	OUTCOME,
-	FILTER,
-	ACTION,
-	TONE,
-	DIFF_CONTEXT,
-	MAX_WORD_TOKENS,
-	MAX_EXPANSIONS,
-	MAX_EXPANSIONS_PER_PAIR,
-	EXPANSION_MIN_CONFIDENCE,
-	WORD_TOKEN_RE,
-	CALL_SITE_RE,
-	CALL_KEYWORDS,
-	CODE_KEYWORDS,
-	CODE_BRANCH_WORDS,
-};
+export { SIGNAL, SIGNAL_ORDER, TIER, THRESHOLD_KEY_MEANINGS, VETO, DUPLICATE_GATES, SIMILAR_GATES, PREDICATE_NAME_RE, STATUS_FIELDS, BRANCH_KINDS, PREDICATE_KINDS, COMPARISON_OPS, LOGICAL_OPS, TRASH_OPS, EXPRESSION_KINDS, JSX_KINDS, STATEMENT_KINDS, AST_KINDS, STRUCTURAL_KINDS, FLOW_KINDS, FLOW_RARITY, flowRarity, flowWord, DECLARING_KINDS, RENAMED_KINDS, INTERCHANGEABLE_KINDS, isInterchangeable, partnersOf, kindsOfFamily, baseKind, SIDE_EFFECTS, TOOL, PLUGIN, RULE_ID, INDEX_FILE, CATALOG_FILE, INDEX_DIR, REPORTS_DIR, HASH_CHARS, ESLINT_SCRIPT, PROBE_FILE, ANY_PATH, INDEX_STATES, STATE_COLD, STATE, isIndexState, type EnsureState, type IndexState, SEVERITY, PHASE, KIND, KIND_LIST, KIND_SEVERITY, severityOf, CODE, WARN_PREFIX, SIDE, MARK, ROW, OUTCOME, FILTER, ACTION, TONE, WORD_TOKEN_RE, CALL_SITE_RE, CALL_KEYWORDS, CODE_KEYWORDS, CODE_BRANCH_WORDS, SCOPE_FILE_SUFFIXES, SCOPE_SKIP_DIRS };

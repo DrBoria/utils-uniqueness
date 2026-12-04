@@ -1,0 +1,28 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "controlFlow"
+		},
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "similar",
+			"topSign": "controlFlow"
+		},
+		{
+			"path": "a.ts",
+			"line": 2,
+			"code": "duplicate",
+			"topSign": "ast"
+		},
+		{
+			"path": "a.ts",
+			"line": 2,
+			"code": "similar",
+			"topSign": "ast"
+		}
+	]
+}

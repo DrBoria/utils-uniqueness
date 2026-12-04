@@ -13,10 +13,10 @@
 // findings list if they need to keep going.
 
 import * as path from "node:path";
+import { MAX_EXPANSIONS } from "@md-code/utils-uniqueness/config/defaults";
+import { CALL_SITE_RE, CALL_KEYWORDS } from "@md-code/utils-uniqueness/constants";
 
 // The regex, the keyword list and the expansion cap are vocabulary, not logic.
-import { CALL_SITE_RE, CALL_KEYWORDS, MAX_EXPANSIONS } from "@md-code/utils-uniqueness/constants";
-
 const calledNames = (text) => {
 	const names = new Set();
 	for (const match of String(text ?? "").matchAll(CALL_SITE_RE)) {

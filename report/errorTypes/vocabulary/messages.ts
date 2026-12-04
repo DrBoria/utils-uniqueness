@@ -1,7 +1,7 @@
 "use strict";
 
 // Every message that is NOT about a verdict: what the run says when it cannot
-// start (`no scan roots`), cannot read (`could not parse …`), cannot write
+// start (`roots not found`), cannot read (`could not parse …`), cannot write
 // (`catalog is out of date`) or genuinely broke (`the run failed for a reason
 // that is not in the code`).
 //
@@ -18,13 +18,11 @@ const MESSAGES = Object.freeze({
 	unknownArgument: "unknown argument: {arg} (see --help)",
 
 	// ── Preconditions ───────────────────────────────────────────────────────
-	noScanRoots:
-		"no scan roots: pass --roots <dir1>:<dir2> or set utilsFolder in the rule options (eslint.config.js / md-code-utils-uniqueness.config.js)",
 	rootsMissing: "roots not found: {roots} — check utilsFolder in the rule options or pass --roots",
-	noFilesFound: "no files found under {roots} (0 file(s) scanned) — check the folder, exts and ignoreDirs",
+	noFilesFound: "no files found under {roots} (0 file(s) scanned) — check the folder and the ESLint scope (files / ignores)",
 	repoRootConflict:
 		"--repo-root {flag} conflicts with the rule root {config} from {configSource}; pass one of them",
-	catalogStale: "catalog is out of date ({count} util(s) expected at {path}); regenerate it (node main.js)",
+	catalogStale: "catalog is out of date ({count} util(s) expected at {path}); the next build rewrites it",
 
 	// ── Files the run could not read ────────────────────────────────────────
 	configUnreadable: "could not read {path}",
@@ -33,8 +31,8 @@ const MESSAGES = Object.freeze({
 	noticeDetail: "{message}: {reason}",
 
 	// ── Caches the run could not finish ─────────────────────────────────────
-	catalogWriteFailed: "self-catalog: could not write {path}: {reason}",
-	catalogBudget: "self-catalog: budget exhausted, catalog may be partially stale",
+	catalogWriteFailed: "catalog: could not write {path}: {reason}",
+	catalogBudget: "catalog: budget exhausted, the catalog may be partially stale",
 	indexWriteFailed: "file index: could not write {path}: {reason} — results are unaffected",
 	// The records DID land: only the compaction the write triggered did not run, so the
 	// file keeps the padding it carried. Saying "could not write" here would be a lie

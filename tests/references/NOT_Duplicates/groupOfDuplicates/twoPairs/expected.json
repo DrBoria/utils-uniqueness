@@ -1,0 +1,23 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "signature"
+		},
+		{
+			"path": "c.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "structure"
+		},
+		{
+			"path": "c.ts",
+			"line": 6,
+			"code": "duplicate",
+			"topSign": "structure"
+		}
+	],
+	"groups": []
+}

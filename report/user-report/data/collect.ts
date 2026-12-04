@@ -6,15 +6,25 @@
 // dumb, and the HTML file is self-contained — openable from disk, no server, no
 // network, no sidecar files.
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as pkg from "@md-code/utils-uniqueness/package.json";
 import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS } from "@md-code/utils-uniqueness/decision-maker";
 
-import { describeComp } from "@md-code/utils-uniqueness/report/errorTypes/index";
 import { findingText } from "@md-code/utils-uniqueness/report/cli-report";
 import { SIGNALS, kindOf, severityBadge } from "@md-code/utils-uniqueness/report/errorTypes/vocabulary/labels";
 import { buildGroups } from "./groups";
 import { buildFolders } from "./folders";
+import {
+	byKindOf,
+	concludedOf,
+	droppedRowsOf,
+	findingsOf,
+	groupRowsOf,
+	partRowsOf,
+	type PageDroppedRow,
+	type PageFinding,
+} from "./engine";
 import { buildIndex, entryOf, expansionsFor } from "./calls";
 import * as source from "./source";
 import * as diff from "./diff";
@@ -26,14 +36,6 @@ import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/norma
 import { countLabel } from "@md-code/utils-uniqueness/report/matchers/structure/count";
 import { FLOW_KINDS, flowRarity, flowWord } from "@md-code/utils-uniqueness/constants";
 import { declarationOf } from "@md-code/utils-uniqueness/report/matchers/signature/declaration";
-import {
-	KIND,
-	ROW,
-	MAX_EXPANSIONS_PER_PAIR,
-	EXPANSION_MIN_CONFIDENCE,
-	STRUCTURAL_KINDS,
-	severityOf,
-} from "@md-code/utils-uniqueness/constants";
 // W2R — the ONE gluing law lives in the owner (code-diff / sections); this data
 // feed only emits facts. `segmentPairs` / `pairLinesByText` are its implementation.
 import { segmentPairs, type RowTexts } from "@md-code/sections/code-diff/model";
@@ -41,15 +43,41 @@ import { buildNameLanes } from "./lanes/names";
 import { buildReturnLanes } from "./lanes/returns";
 import { buildParamTypeLanes } from "./lanes/param-types";
 import { buildReturnTypeLanes } from "./lanes/return-type";
-import { countBy } from "@md-code/utils/collection";
 import { segmentsToEnds, stubConnection } from "./lanes/lane-data";
+import { MAX_EXPANSIONS_PER_PAIR, EXPANSION_MIN_CONFIDENCE } from "@md-code/utils-uniqueness/config/defaults";
+import { KIND, ROW, STRUCTURAL_KINDS, TIER, severityOf } from "@md-code/utils-uniqueness/constants";
 
 // A filtered-out pair is informational: the decision panel explains why, and a
 // side-by-side of rows a filter has already dismissed would only inflate the
 // page.
-const DIFFABLE = new Set([KIND.Duplicate, KIND.Similar, KIND.Part]);
+const DIFFABLE: ReadonlySet<string> = new Set([KIND.Duplicate, KIND.Part]);
 
 const abs = (repoRoot, relPath) => (path.isAbsolute(relPath) ? relPath : path.resolve(repoRoot, relPath));
+
+// A member of a group is a FILE the reader may want to open. The page is a file
+// on disk, so the link is a relative URL from the page's own folder to the repo —
+// computed here, where both paths are known, never guessed by the browser.
+// `/home` is a symlink to `/var/home` on this host, so two spellings of the same
+// folder never relativise: the link base and the catalog path both came out as a
+// ladder of `..` followed by the absolute path again. Compare real paths.
+const realOf = (target) => {
+	try {
+		return fs.realpathSync(target);
+	} catch {
+		return target;
+	}
+};
+
+/** One spelling for "this place": the key both a finding and a cluster member answer to. */
+const placeKey = (item) => `${item?.path ?? ""}#${item?.line ?? 0}#${item?.name ?? ""}`;
+
+const linkBaseOf = (overviewPath, repoRoot) => {
+	if (typeof overviewPath !== "string" || overviewPath === "") return null;
+	const page = path.isAbsolute(overviewPath) ? overviewPath : path.resolve(repoRoot, overviewPath);
+	const rel = path.relative(realOf(path.dirname(page)), realOf(repoRoot)).split(path.sep).join("/");
+
+	return rel === "" ? "." : rel;
+};
 
 const spanForPlace = (repoRoot, item) => {
 	if (!item || !item.path) return null;
@@ -588,7 +616,15 @@ const buildPair = ({ finding, index, repoRoot, candidates }) => {
 };
 
 const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, notices = [], generatedAt }: any) => {
-	const findings = comp.findings ?? describeComp(comp);
+	// THE ENGINE'S ANSWER, NOT A SECOND OPINION. `comp` IS the catalog the run writes:
+	// the page reads its `findings[]` + `matches[]`, so a row here and a row in the
+	// terminal are the same fact, and the count is the same count.
+	const weights = { ...DEFAULT_WEIGHTS, ...(config.weights ?? {}) };
+	const thresholds = { ...DEFAULT_THRESHOLDS, ...(config.thresholds ?? {}) };
+	const findings: PageFinding[] = findingsOf(comp, { weights, thresholds });
+	// What the run concluded and the Findings list holds no row for — filtered pairs,
+	// missing utils, part-duplicates, copy clusters, trash one-liners.
+	const concluded = concludedOf(comp);
 	const index = buildIndex([...(comp.appUtils ?? []), ...(comp.canonUtils ?? [])]);
 	// ONE unique key per candidate (`path#name@line:column`), so two anonymous
 	// arrows on the same line no longer overwrite each other and the analysis is
@@ -605,6 +641,28 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		pairsById.set(finding.id, pair.findingId);
 	}
 
+	// The two lists the rule prints no row for still carry REAL pairs, and the tabs
+	// that show them must open the diff, not just the files: a filtered pair was
+	// measured and thrown away, a part is a copy the engine located. Both get a pair
+	// page of their own; they stay out of `findings`, so no table grows a row.
+	const droppedRows: PageDroppedRow[] = droppedRowsOf(comp);
+	const partRows = partRowsOf(comp);
+	const pairOf = (extra) => {
+		const pair = buildPair({
+			finding: { id: extra.id, kind: extra.canon ? KIND.Part : KIND.Dropped, ...extra },
+			index,
+			repoRoot,
+			candidates,
+		});
+		if (!pair) return null;
+		pairs.push(pair);
+		pairsById.set(extra.id, pair.findingId);
+
+		return pair.findingId;
+	};
+	const droppedWithPair = droppedRows.map((row) => ({ ...row, pairId: pairOf({ ...row, left: row.a, right: row.b }) }));
+	const partsWithPair = partRows.map((row) => ({ ...row, pairId: pairOf({ ...row, left: { ...row, name: null }, right: row.canon }) }));
+
 	// ── CLUSTER PAIRS ───────────────────────────────────────────────────────
 	//
 	// A cross-file copy cluster is a GROUP, and a group the reader cannot open is
@@ -616,7 +674,7 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 	// Each pair is a `clusterPair` finding; it carries the cluster's WHOLE member
 	// list, so the pair screen can show a switcher that swaps only the right column
 	// while the representative stays pinned on the left.
-	const clusterPairFindings = [];
+	const clusterPairFindings: PageFinding[] = [];
 	const firstPairOfCluster = new Map();
 	const rankedClusters = (comp.appClusters ?? [])
 		.map((cluster, clusterIndex) => ({ cluster, clusterIndex }))
@@ -689,7 +747,7 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		Array.isArray(finding.members) && finding.members.length > 0
 			? finding.members.reduce((min, member) => Math.min(min, member.confidence ?? 1), 1)
 			: null;
-	const withPair = [
+	const withPair: PageFinding[] = [
 		...findings.map((finding) => {
 			const isCluster = finding.kind === KIND.Cluster;
 			const representative =
@@ -732,10 +790,21 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 	const folders = buildFolders(listed);
 	const folderCount = (node) => 1 + node.children.reduce((sum, child) => sum + folderCount(child), 0);
 	const roots = new Set(findings.map((f) => (f.left?.path ?? "").split("/")[0]).filter(Boolean));
-	// The formula the verdict uses, with the engine's defaults filled in when the
-	// consumer's config does not override them: the page explains the real numbers.
-	const weights = { ...DEFAULT_WEIGHTS, ...(config.weights ?? {}) };
-	const thresholds = { ...DEFAULT_THRESHOLDS, ...(config.thresholds ?? {}) };
+
+	// A group member that the rule ALSO printed as a finding already has a diff page
+	// — hand its id to the row, so "Group of duplicates" links to the same diff the
+	// "Duplicates" table links to instead of opening the file and leaving the reader there.
+	const pairIdByPlace = new Map();
+	for (const finding of withPair) {
+		if (!finding.hasPair || !finding.left?.path) continue;
+		// A plain duplicate finding has no cluster pair of its own: its diff page IS
+		// the finding id (`#/pair?id=<finding.id>`), which is what the table links to.
+		pairIdByPlace.set(placeKey(finding.left), finding.pairId ?? finding.id);
+	}
+	const groupRows = groupRowsOf(comp).map((row) => ({
+		...row,
+		members: row.members.map((member) => ({ ...member, pairId: pairIdByPlace.get(placeKey(member)) ?? null })),
+	}));
 
 	return {
 		meta: {
@@ -744,7 +813,8 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 			repoRoot,
 			repoName: path.basename(repoRoot),
 			generatedAt: generatedAt ?? new Date().toISOString(),
-			catalogPath: catalogPath ? path.relative(repoRoot, catalogPath) : null,
+			catalogPath: catalogPath ? path.relative(realOf(repoRoot), realOf(catalogPath)) : null,
+			linkBase: linkBaseOf(config.overviewPath, repoRoot),
 			utilsFolder: config.utilsFolder ?? [],
 			weights,
 			thresholds,
@@ -757,26 +827,34 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 			// one.
 			notices,
 		},
+		// The counters are the TIERS of the catalog (error / warn); the kinds under
+		// them are the run's other conclusions, which have no row of their own.
 		stats: {
 			findings: listed.length,
-			errors: listed.filter((f) => f.kind === KIND.Duplicate).length,
-			warnings: listed.filter((f) => f.kind === KIND.Similar).length,
-			parts: listed.filter((f) => f.kind === KIND.Part).length,
-			missing: listed.filter((f) => f.kind === KIND.Missing).length,
-			clusters: listed.filter((f) => f.kind === KIND.Cluster).length,
-			trash: listed.filter((f) => f.kind === KIND.Trash).length,
-			dropped: listed.filter((f) => f.kind === KIND.Dropped).length,
+			errors: listed.filter((f) => f.tier === TIER.Error).length,
+			warnings: listed.filter((f) => f.tier === TIER.Warn).length,
+			parts: concluded[KIND.Part] ?? 0,
+			missing: concluded[KIND.Missing] ?? 0,
+			clusters: concluded[KIND.Cluster] ?? 0,
+			trash: concluded[KIND.Trash] ?? 0,
+			dropped: concluded[KIND.Dropped] ?? 0,
 			pairs: pairs.length,
 			groups: groups.length,
 			folders: folderCount(folders),
 		},
-		byKind: countBy(listed, "kind"),
+		byKind: byKindOf(listed, concluded),
 		// The legend the page prints: one entry per comparison group, with the
 		// colour that group uses in every bar and highlighted row.
 		signals: SIGNALS.map((s) => ({ key: s.key, label: s.label, short: s.short, color: s.color, what: s.what })),
 		findings: withPair,
 		pairs,
 		groups,
+		// The catalog's own two lists: the clusters it found and the parts it could
+		// suggest. Separate keys from `groups` above (which groups the FINDINGS), so a
+		// screen never has to guess which of the two it is reading.
+		groupRows,
+		partRows: partsWithPair,
+		droppedRows: droppedWithPair,
 		folders,
 		decisions: { weights, thresholds },
 		utilsFolder: config.utilsFolder ?? [],

@@ -21,7 +21,7 @@
 
 import { kindOf, severityBadge } from "./vocabulary/labels";
 import { render, kindOfCode } from "./codes";
-import { CODE, KIND, SIDE, TIER, severityOf } from "@md-code/utils-uniqueness/constants";
+import { CODE, KIND, SIDE, severityOf } from "@md-code/utils-uniqueness/constants";
 import { explain } from "@md-code/utils-uniqueness/decision-maker";
 import * as asks from "@md-code/utils-uniqueness/report/asks";
 
@@ -39,6 +39,11 @@ const place = (item) => ({
 const conf = (value) => (Number.isFinite(value) ? value.toFixed(2) : "n/a");
 const pct = (value) => (Number.isFinite(value) ? `${Math.round(value * 100)}%` : "n/a");
 
+// An id is `path#name`: a name's own `#anon@N` suffix must not read as the path
+// separator, so the `#` inside a name is spelled `@` in the id only (the display
+// name is untouched).
+const idName = (name) => String(name ?? "").replace(/#/g, "@");
+
 const finding = ({
 	id,
 	code,
@@ -52,12 +57,13 @@ const finding = ({
 	members = null,
 	suffix = "",
 }) => {
-	const kind = kindOfCode(code) ?? KIND.Similar;
+	const kind = kindOfCode(code) ?? KIND.Duplicate;
 	const meta = kindOf(kind);
 	// KIND names WHAT the finding is; SEVERITY (a separate axis) is the small
-	// badge beside it. Both travel with the finding so no screen has to re-derive
-	// them from the kind.
-	const severity = severityOf(kind);
+	// badge beside it. A pair's kind is the geometry (`duplicate`); its severity
+	// is the tier the thresholds decided. Both travel with the finding so no
+	// screen has to re-derive them.
+	const severity = decision?.tier ?? severityOf(kind);
 	const badge = severityBadge(severity);
 
 	return {
@@ -85,13 +91,12 @@ const finding = ({
 
 const pairFinding = (match, { inLayer }) => {
 	const decision = explain(match.decision, { nodes: match.app.nodes });
-	// The tier IS the verdict: `decide()` sets both, and a caller that only kept
-	// the tier (a test fixture, a replayed log) must not be re-read as "similar".
-	const duplicate = match.decision.isError || match.decision.tier === TIER.Error;
-	const code = duplicate ? CODE.Duplicate : CODE.Similar;
+	// The KIND is the geometry: a pair is a `duplicate` whatever its tier. The
+	// seriousness is the tier (`error` / `warn`), decided by the thresholds.
+	const code = CODE.Duplicate;
 
 	return finding({
-		id: `${code}:${match.app.path}#${match.app.name}=>${match.canon.path}#${match.canon.name}`,
+		id: `${code}:${match.app.path}#${idName(match.app.name)}=>${match.canon.path}#${idName(match.canon.name)}`,
 		code,
 		params: {
 			left: `\`${match.app.name}\``,
@@ -117,7 +122,7 @@ const droppedFinding = (dropped, { inLayer }) => {
 	const why = render(dropped.code, dropped.params);
 
 	return finding({
-		id: `dropped:${match.app.path}#${match.app.name}=>${match.canon.path}#${match.canon.name}`,
+		id: `dropped:${match.app.path}#${idName(match.app.name)}=>${match.canon.path}#${idName(match.canon.name)}`,
 		code: CODE.FilteredOut,
 		params: {
 			left: `\`${match.app.name}\``,

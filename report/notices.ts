@@ -35,10 +35,37 @@ const noticed = (fn, message) => {
 
 const takeNotices = () => NOTICES.splice(0, NOTICES.length);
 
+// --- the index is not ready, and why ----------------------------------------
+// The rule reports one of these instead of findings: an index that is still being
+// built is not an empty workspace, and saying nothing would read as "clean".
+const indexBuilding = (progress?: { done?: number; total?: number } | null): string =>
+	progress && (progress.total ?? 0) > 0 ? `index is being built — ${progress.done} of ${progress.total}` : "index is being built";
+
+const indexBuildFailed = (reason?: string | null): string =>
+	`index build failed — ${reason || "see the eslint output"}; this file is not checked until it is built`;
+
+const indexMisconfigured = (problem: string, tool: string): string =>
+	`${tool}: the index is not usable — ${problem}; this file is not checked until it is rebuilt`;
+
+const indexScope = (files: number, toParse: number): string => `index: ${files} file(s) in scope, ${toParse} to parse`;
+
+const indexSummary = (summary: string): string => `index: ${summary}`;
+
 const peekNotices = () => [...NOTICES];
 
 const resetNotices = () => {
 	NOTICES.length = 0;
 };
 
-export { notice, noticed, takeNotices, peekNotices, resetNotices };
+export {
+	indexBuildFailed,
+	indexBuilding,
+	indexMisconfigured,
+	indexScope,
+	indexSummary,
+	notice,
+	noticed,
+	peekNotices,
+	resetNotices,
+	takeNotices,
+};

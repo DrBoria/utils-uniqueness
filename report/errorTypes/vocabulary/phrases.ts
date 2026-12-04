@@ -14,7 +14,6 @@ const fill = (template, vars) =>
 const PHRASES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
 	duplicate: "{left} repeats the canonical {right} — {confidence} confidence that this is the same logic.",
-	similar: "{left} looks like the canonical {right}, but not closely enough to call it a copy — {confidence}.",
 	partDuplicate: "This block inside {left} repeats {right} — {confidence}.",
 	missing:
 		"{count} utils all matched {right}. They are close to one another but none is a clean copy — a shared {name} is missing.",
@@ -46,6 +45,7 @@ const PHRASES = {
 	filterComposition: "{local} calls {other} — composition, not a duplicate",
 	filterCompositionReverse: "{other} calls {local} — composition, not a duplicate",
 	filterTrivialBody: "{name} is a trivial body ({nodes} nodes) — not a meaningful duplicate",
+	filteredOut: "{left} and {right} were compared — {confidence}.",
 
 	libHint: " Consider using {list} instead of a local implementation.",
 

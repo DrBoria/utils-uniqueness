@@ -46,12 +46,10 @@ const signalOf = (key) => SIGNALS.find((s) => s.key === key) ?? SIGNALS[0];
 const signalColor = (key) => signalOf(key).color;
 
 // What each KIND of finding IS. KIND and SEVERITY are two axes: the KIND chip
-// names what the finding is; a small SEVERITY badge sits beside it (see
-// SEVERITY_BADGE). Two kinds are the exception: `duplicate` and `similar` ARE
-// their severity words (X-K: duplicate→error, similar→warn), so they carry no
-// KIND chip — the severity badge already says it. They stay in the domain
-// (`KIND`, `KIND_LIST`, `KIND_SEVERITY`) so counting keeps working; only this
-// chip vocabulary omits them.
+// names what the finding is, and a small SEVERITY badge (next to it) says how
+// loud. `duplicate` is the geometry of every pair verdict, so it carries no KIND
+// chip — the severity badge already says what matters, and the tier is
+// `error` / `warn`.
 const KINDS = {
 	[KIND.Part]: { label: "Partial duplicate", color: "#b48ef0", action: "reuse the canonical" },
 	[KIND.Missing]: { label: "Missing util", color: "#56c8a8", action: "extract one shared util" },
@@ -62,9 +60,9 @@ const KINDS = {
 };
 
 // The finding kinds that still get a KIND chip, in the domain's order. Used by
-// the kind filter and any place that enumerates chips; `duplicate` / `similar`
-// are intentionally absent (they are only ever the severity badge).
-const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate && k !== KIND.Similar));
+// the kind filter and any place that enumerates chips; `duplicate` is
+// intentionally absent (the severity badge already names its tier).
+const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate));
 
 // SEVERITY is the separate axis (how loud). It is a small badge next to the KIND
 // word, never a replacement for it. Only the ESLint console prints the raw
@@ -79,14 +77,13 @@ const severityBadge = (severity) => SEVERITY_BADGE[severity] ?? SEVERITY_BADGE.o
 
 const kindOf = (key) => KINDS[key] ?? { label: "", color: "", action: "" };
 
-// The colour a kind chip is painted with. Chip-less kinds (duplicate/similar)
-// fall back to their severity colour so the kind filter still reads as the
-// Error/Warn it maps to.
+// The colour a kind chip is painted with. A chip-less kind (`duplicate`) falls
+// back to its severity colour so the kind filter still reads as Error/Warn.
 const chipColorOf = (key) => kindOf(key).color || severityBadge(severityOf(key)).color;
 
-// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate` and
-// `similar` are counted by the Errors / Warnings stats at the top instead, so
-// they are not tiles here.
+// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate` is
+// counted by the Errors / Warnings stats at the top instead, so it is not a
+// tile here.
 const KIND_TILES = Object.freeze([
 	{ key: KIND.Part, label: "Partial duplicates" },
 	{ key: KIND.Missing, label: "Missing utils" },

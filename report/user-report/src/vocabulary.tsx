@@ -24,7 +24,6 @@ const STATUS_OF: Readonly<Record<string, string>> = {
 	// The kind names the reports share: the zone names the MEANING, the report
 	// keeps its own word for the kind.
 	duplicate: "danger",
-	similar: "warn",
 	part: "violet",
 	trash: "indigo",
 	// Severities.
@@ -62,20 +61,60 @@ export const statsOf = (data: ReportData): React.ReactNode => (
 	</>
 );
 
+/** A path as a reader needs it on a page: the last two segments carry the meaning. */
+const shortPath = (file: string): string => {
+	const parts = file.split("/").filter((part) => part !== "" && part !== "." && part !== "..");
+
+	return parts.length <= 2 ? file : `…/${parts.slice(-2).join("/")}`;
+};
+
 /** What was compared, and against what: the paragraph under the kind tiles. */
 export const comparedNote = (meta: ReportMeta): React.ReactNode => (
 	<>
 		Compared {meta.appCount} app util(s) against {meta.canonCount} canonical util(s) in {meta.filesScanned} file(s).
-		{meta.catalogPath ? ` Catalog: ${meta.catalogPath}.` : " No catalog — only live pairs were compared."}
+		{meta.catalogPath ? ` Catalog: ${shortPath(meta.catalogPath)}.` : " No catalog — only live pairs were compared."}
 	</>
 );
 
-/** How a pair crosses the two confidence thresholds, and what can veto it. */
+/**
+ * The rest of the run's conclusions. They are COUNTS, not rows: the Findings list
+ * holds exactly the findings ESLint printed, so the filtered pairs, missing utils
+ * and other conclusions are named here instead of being smuggled into the table.
+ * The words are the ones the kind tiles use — one vocabulary for one page.
+ */
+export const concludedNote = (data: ReportData): React.ReactNode => {
+	const { stats } = data;
+
+	return (
+		<>
+			The run also concluded — missing utils {stats.missing ?? 0}, partial duplicates {stats.parts ?? 0}, cross-file
+			copies {stats.clusters ?? 0}, trash one-liners {stats.trash ?? 0}, filtered out {stats.dropped ?? 0} — counts
+			without a row of their own: the table lists the {stats.findings} findings the rule printed.
+		</>
+	);
+};
+
+/**
+ * The split inside the "Duplicates" table: a copy is an `error` row, the same
+ * shape below the error threshold is a `warn` row. Both are findings of the run,
+ * so both stay in the table and the split is written above them.
+ */
+export const copiesNote = (data: ReportData): React.ReactNode => {
+	const { stats } = data;
+
+	return (
+		<>
+			{stats.errors ?? 0} copies and {stats.warnings ?? 0} warnings the thresholds did not call copies
+		</>
+	);
+};
+
+/** How a pair crosses the two confidence thresholds of THIS run. */
 export const verdictNote = (data: ReportData): React.ReactNode => (
 	<>
-		A pair becomes a <Tone $status="danger">duplicate</Tone> at {fixed(data.decisions?.thresholds?.duplicate ?? Number.NaN)} and a{" "}
-		<Tone $status="warn">similar</Tone> at {fixed(data.decisions?.thresholds?.similar ?? Number.NaN)} — unless a gate vetoes it
-		(small body, mismatched return kind, different AST). Every gate that fired is named under the diff.
+		A pair becomes a <Tone $status="danger">duplicate</Tone> at {fixed(data.decisions?.thresholds?.error ?? Number.NaN)} and a{" "}
+		<Tone $status="warn">warning</Tone> at {fixed(data.decisions?.thresholds?.warn ?? Number.NaN)}. Each comparison group below
+		contributes its weight to that number, and the weights are the ones this run used.
 	</>
 );
 

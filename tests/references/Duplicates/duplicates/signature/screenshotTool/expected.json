@@ -1,0 +1,16 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "signature"
+		},
+		{
+			"path": "a.ts",
+			"line": 23,
+			"code": "duplicate",
+			"topSign": "signature"
+		}
+	]
+}

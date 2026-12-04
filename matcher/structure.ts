@@ -1,7 +1,7 @@
 "use strict";
-
-import { STRUCTURAL_KINDS, EVIDENCE_LIMITS, isInterchangeable, baseKind } from "@md-code/utils-uniqueness/constants";
 import { RELIABILITY, GROUP_WEIGHT, clamp01, coverageScore, runPieces } from "@md-code/utils-uniqueness/evidence";
+import { EVIDENCE_LIMITS } from "@md-code/utils-uniqueness/config/defaults";
+import { STRUCTURAL_KINDS, isInterchangeable, baseKind } from "@md-code/utils-uniqueness/constants";
 
 // ---------------------------------------------------------------------------
 // Group 2 — Structure.

@@ -5,6 +5,19 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The build left `index/workflow.ts`: the module is now `resolveOptions`, the index lifecycle
+  (`ensure`/`waitReady`), `comparePairs` and the readers; the phases and their order live in
+  `index/worker.ts`, the corpus in `corpus.ts`, pairing in `matcher/compare.ts`.
+- Index states, phases, the rule id and the artifact names moved to `constants.ts`; every
+  number and text that decides behavior moved to `config/defaults.ts` and `report/notices.ts`.
+- The rule reports `indexTimeout` next to `indexBuilding`/`indexFailed`; `meta.messages` are
+  placeholders the notices render.
+- `ignoreDirs` is gone: the scope is what ESLint lints, so an `ignores` block replaces it.
+
 ## [0.3.3] - 2026-11-29
 
 ### Changed

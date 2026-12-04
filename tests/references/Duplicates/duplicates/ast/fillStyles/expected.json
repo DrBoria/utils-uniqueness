@@ -1,0 +1,10 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 4,
+			"code": "duplicate",
+			"topSign": "ast"
+		}
+	]
+}

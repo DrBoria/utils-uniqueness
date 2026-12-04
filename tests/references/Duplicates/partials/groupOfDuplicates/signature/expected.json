@@ -1,0 +1,41 @@
+{
+	"findings": [
+		{
+			"path": "b.ts",
+			"line": 40,
+			"code": "partDuplicate"
+		},
+		{
+			"path": "c.ts",
+			"line": 40,
+			"code": "partDuplicate"
+		},
+		{
+			"path": "d.ts",
+			"line": 36,
+			"code": "partDuplicate"
+		}
+	],
+	"groups": [
+		{
+			"members": ["a.ts", "b.ts", "c.ts", "d.ts"]
+		}
+	],
+	"partials": [
+		{
+			"path": "b.ts",
+			"line": 40,
+			"code": "partDuplicate"
+		},
+		{
+			"path": "c.ts",
+			"line": 40,
+			"code": "partDuplicate"
+		},
+		{
+			"path": "d.ts",
+			"line": 36,
+			"code": "partDuplicate"
+		}
+	]
+}

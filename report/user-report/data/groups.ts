@@ -34,6 +34,21 @@ const memberOf = (finding) => ({
 	side: finding.left?.side ?? SIDE.App,
 });
 
+// A group is named after the canonical it points at. The engine's names carry its
+// addressing suffix for an anonymous arrow — `toggleRegex#anon@7` is "the arrow
+// assigned to `toggleRegex`, at line 7". The marker is the engine's, so the row
+// reads `toggleRegex (anon@7)` instead of pasting an internal key onto the page;
+// the canonical's path on the row below says which one it is.
+const ANONYMOUS = /^(.*)#anon@(\d+)$/;
+
+const nameOf = (name: unknown): string => {
+	const whole = typeof name === "string" ? name : "";
+	const anonymous = ANONYMOUS.exec(whole);
+	const base = (anonymous ? `${anonymous[1]} (anon@${anonymous[2]})` : whole.split("#")[0]) ?? "";
+
+	return base === "" ? "—" : base;
+};
+
 const buildGroups = (findings) => {
 	const groups = new Map();
 
@@ -48,7 +63,7 @@ const buildGroups = (findings) => {
 				name:
 					finding.kind === KIND.Missing
 						? finding.id.split(":").slice(1).join(":").split("#")[0]
-						: `${finding.right?.name ?? "—"}`,
+						: nameOf(finding.right?.name),
 				canonical: finding.right
 					? { name: finding.right.name, path: finding.right.path, line: finding.right.line }
 					: null,

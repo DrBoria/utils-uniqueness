@@ -1,0 +1,3 @@
+	const handleFocus = () => {
+		setIsFocused(true);
+	};

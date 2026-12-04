@@ -3,6 +3,7 @@
 import * as path from "node:path";
 import { Project, ts } from "ts-morph";
 import { columnAt, siteOf } from "@md-code/utils-uniqueness/normalize/node-position";
+import { MIN_PART_STATEMENTS } from "@md-code/utils-uniqueness/config/defaults";
 
 // ---------------------------------------------------------------------------
 // Function discovery — EVERY function: top-level, nested, callbacks, and
@@ -75,9 +76,22 @@ const projectFor = (fileAbs) => {
 	// the file being parsed, and adding every file of the tsconfig spent ~1 s in every
 	// process before the first question was even asked. Types still resolve exactly as
 	// before — module resolution loads the imports on demand from the same config.
+	// `allowJs` + `checkJs: false` on purpose: the walk hands this project `.js`
+	// files of packages whose tsconfig never mentioned JavaScript, and type
+	// checking such a file crashes the bundled compiler deep inside contextual
+	// typing (`getCheckFlags` on an undefined symbol) — the whole build dies on
+	// one CJS script. The project still parses them; it just does not check them.
 	project = config
-		? new Project({ tsConfigFilePath: config, useInMemoryFileSystem: false, skipAddingFilesFromTsConfig: true })
-		: new Project({ useInMemoryFileSystem: false, compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+		? new Project({
+				tsConfigFilePath: config,
+				useInMemoryFileSystem: false,
+				skipAddingFilesFromTsConfig: true,
+				compilerOptions: { allowJs: true, checkJs: false },
+			})
+		: new Project({
+				useInMemoryFileSystem: false,
+				compilerOptions: { target: ts.ScriptTarget.ES2022, allowJs: true, checkJs: false },
+			});
 	if (config) {
 		for (const ambient of ambientFilesOf(config)) project.addSourceFileAtPathIfExists(ambient);
 	}
@@ -1158,9 +1172,6 @@ const parseFunctions = (fileAbs) => {
 // Partial duplicates: a contiguous block of statements inside a function body.
 // Mirrors component-uniqueness `parseParts`.
 // ---------------------------------------------------------------------------
-
-import { MIN_PART_STATEMENTS } from "@md-code/utils-uniqueness/constants";
-
 const parseParts = (fileAbs, opts = {}) => {
 	const sourceFile = sourceFileFor(fileAbs);
 	const out = [];

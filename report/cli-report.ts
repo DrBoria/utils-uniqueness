@@ -12,7 +12,7 @@
 import { describeComp } from "./errorTypes";
 import { TIER_LABEL, signalOf } from "./errorTypes/vocabulary/labels";
 import { describe as describeMatchers } from "./matchers";
-import { KIND, TIER, SIDE, TONE, severityOf } from "@md-code/utils-uniqueness/constants";
+import { KIND, TIER, SIDE, TONE } from "@md-code/utils-uniqueness/constants";
 import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/normalize/candidate";
 
 import { takeNotices } from "./notices";
@@ -29,18 +29,18 @@ const table = (headers, rows) => {
 const loc = (p) => (p?.line ? `\`${p.path}:${p.line}\`` : `\`${p?.path ?? "—"}\``);
 
 const renderHeader = (comp, findings, topPairs) => {
-	// The header must count exactly what the sections below show. When the config
-	// has a real app side, the verdict counts cover it only (duplicates inside a
-	// utils folder get their own "Inside <folder>" section); when the utilsFolder
-	// IS the scanned root, there is no app side and every pair is counted.
-	const count = (kind) => topPairs.filter((f) => f.kind === kind).length;
+	// The header must count exactly what the sections below show. The KIND is the
+	// geometry (`duplicate`); the two numbers are the two TIERS — error and warn —
+	// because that is what the reader sees as severity.
+	const count = (tier) => topPairs.filter((f) => f.tier === tier).length;
+	const parts = findings.filter((f) => f.kind === KIND.Part).length;
 	const trashMembers = findings.filter((f) => f.kind === KIND.Trash).reduce((n, f) => n + (f.members?.length ?? 0), 0);
 	const trashGroups = findings.filter((f) => f.kind === KIND.Trash).length;
 	const missingGroups = findings.filter((f) => f.kind === KIND.Missing);
 	const clusterGroups = findings.filter((f) => f.kind === KIND.Cluster);
-	const parts = [
-		`Found ${count(KIND.Duplicate)} error util(s) and ${count(KIND.Similar)} warning util(s)`,
-		count(KIND.Part) > 0 ? `, plus ${count(KIND.Part)} partial duplicate(s)` : "",
+	const pieces = [
+		`Found ${count(TIER.Error)} error util(s) and ${count(TIER.Warn)} warning util(s)`,
+		parts > 0 ? `, plus ${parts} partial duplicate(s)` : "",
 		missingGroups.length > 0
 			? `, plus ${missingGroups.reduce((n, f) => n + (f.members?.length ?? 0), 0)} util(s) grouped under ${missingGroups.length} potentially missing util(s)`
 			: "",
@@ -56,7 +56,7 @@ const renderHeader = (comp, findings, topPairs) => {
 		`Scanned ${comp.files} app file(s), ${comp.appCount} app util(s) against ${comp.canonCount} canonical util(s).`,
 	);
 	lines.push("");
-	lines.push(`${parts.filter(Boolean).join("")}.`);
+	lines.push(`${pieces.filter(Boolean).join("")}.`);
 	lines.push("");
 
 	return lines;
@@ -136,11 +136,13 @@ const findingText = (f, index = candidateIndex([])) => {
 };
 
 const renderTier = (tier, findings, index = candidateIndex([])) => {
-	const rows = findings.filter((f) => f.kind === tier).sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
+	const rows = findings
+		.filter((f) => f.kind === KIND.Duplicate && f.tier === tier)
+		.sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
 	if (rows.length === 0) return [];
 
 	const lines = [];
-	lines.push(`## ${TIER_LABEL[severityOf(tier)]} (${rows.length})`);
+	lines.push(`## ${TIER_LABEL[tier]} (${rows.length})`);
 	lines.push("");
 	lines.push(
 		...table(
@@ -202,7 +204,7 @@ const renderFolderSections = (comp, findings) => {
 	const folders = comp.layerFolders ?? [];
 	if (folders.length === 0) return [];
 	const inLayer = findings.filter(
-		(f) => (f.kind === KIND.Duplicate || f.kind === KIND.Similar) && f.left?.side === SIDE.Utils,
+		(f) => f.kind === KIND.Duplicate && f.left?.side === SIDE.Utils,
 	);
 
 	const lines = [];
@@ -255,21 +257,58 @@ const renderNotices = (notices) => {
 // `notices` are the caveats the run collected; the caller passes them in so both
 // artifacts (markdown and HTML) show the SAME ones.
 //
-// A config whose `utilsFolder` IS the scanned root has no app side: every pair is
-// "inside" it, and splitting on that would hide the whole report behind one
-// folder section. The split is therefore used only when it splits something.
+// A GROUP OF DUPLICATES is a grouping of findings, not an extra message: each
+// member is printed once under `groupOfDuplicates`, and the raw pairs folded into
+// the group are not repeated as separate rows. A config whose `utilsFolder` IS the
+// scanned root has no app side, so the split is used only when it splits something.
+const placeKeyOf = (place) =>
+	`${place?.path ?? ""}#${String(place?.name ?? "").split("#")[0]}`;
+
+// An id is `path#name`: the `#` inside an anonymous name (`fn#anon@7`) is spelled
+// `@` in the id so a reader that splits on the LAST `#` recovers the file.
+const idName = (name) => String(name ?? "").replace(/#/g, "@");
+
+const renderGroups = (groups) => {
+	const list = (groups ?? []).filter((group) => Array.isArray(group.members) && group.members.length > 0);
+	if (list.length === 0) return [];
+	const rows = [];
+	list.forEach((group, at) => {
+		const name = group.name ?? `group:${at + 1}`;
+		for (const member of group.members ?? []) {
+			const path = member.path ?? member.sourceFile ?? "";
+			const shown = member.name ?? "";
+			const anchor = idName(shown);
+			rows.push([
+				`\`groupOfDuplicates:${path}#${anchor}=>${name}\``,
+				shown,
+				loc(member),
+				`\`${name}\``,
+				"—",
+				"—",
+				"",
+				"Extract one shared util and call it from every member.",
+			]);
+		}
+	});
+
+	return [`## Group of duplicates (${list.length})`, "", ...table(["Id", "Member", "Location", "Group", "Canonical location", "Confidence", "Top signal", "Fix"], rows), ""];
+};
+
 const renderUtilsReport = (comp, verbose, notices = takeNotices()) => {
 	const findings = comp.findings ?? describeComp(comp);
-	const isPair = (f) => f.kind === KIND.Duplicate || f.kind === KIND.Similar;
+	const isPair = (f) => f.kind === KIND.Duplicate;
 	const appPairs = findings.filter((f) => isPair(f) && f.left?.side !== SIDE.Utils);
 	const split = appPairs.length > 0;
-	const topPairs = split ? appPairs : findings.filter(isPair);
+	const grouped = new Set((comp.appClusters ?? []).flatMap((group) => (group.members ?? []).map(placeKeyOf)));
+	const inGroup = (f) => grouped.has(placeKeyOf(f.left)) && grouped.has(placeKeyOf(f.right));
+	const topPairs = (split ? appPairs : findings.filter(isPair)).filter((f) => !inGroup(f));
 	const lines = [];
 
 	lines.push(...renderHeader(comp, findings, topPairs));
 	const candidates = candidateIndex([...(comp.appUtils ?? []), ...(comp.canonUtils ?? [])]);
-	lines.push(...renderTier(KIND.Duplicate, topPairs, candidates));
-	lines.push(...renderTier(KIND.Similar, topPairs, candidates));
+	lines.push(...renderTier(TIER.Error, topPairs, candidates));
+	lines.push(...renderTier(TIER.Warn, topPairs, candidates));
+	lines.push(...renderGroups(comp.appClusters));
 	lines.push(...renderParts(findings.filter((f) => f.kind === KIND.Part)));
 	lines.push(
 		...renderMembers(

@@ -1,0 +1,29 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "groupOfDuplicates"
+		},
+		{
+			"path": "b.ts",
+			"line": 1,
+			"code": "groupOfDuplicates"
+		},
+		{
+			"path": "c.ts",
+			"line": 1,
+			"code": "groupOfDuplicates"
+		},
+		{
+			"path": "d.ts",
+			"line": 1,
+			"code": "groupOfDuplicates"
+		}
+	],
+	"groups": [
+		{
+			"members": ["a.ts", "b.ts", "c.ts", "d.ts"]
+		}
+	]
+}

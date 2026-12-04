@@ -24,14 +24,13 @@
 
 import { isTrash, TRASH_THRESHOLD, SUSPICIOUS_THRESHOLD } from "@md-code/utils-uniqueness/decision-maker";
 import { pascalWords } from "@md-code/utils-uniqueness/normalize/words";
+import { MIN_TRASH_CLUSTER } from "@md-code/utils-uniqueness/config/defaults";
 
 // A shape cluster of 2+ is a group of mutual one-liners; a size-1 cluster is
 // a SINGLETON — still trash on its own (a valueless one-liner is worth
 // inlining even without a twin), but flagged so the report can tell the two
 // apart. Dropping singletons made real trash invisible (isAmended and its
 // siblings never reached the report).
-import { MIN_TRASH_CLUSTER } from "@md-code/utils-uniqueness/constants";
-
 const shapeKey = (tree) => {
 	const collapse = (node) => {
 		if (!node) return null;
@@ -95,7 +94,21 @@ const splitTrashClusters = (clusters) => {
 	return { keep, trash };
 };
 
+// The merged, named cluster list: the groups the matcher paired plus the raw shape
+// groups the scanner found. Two paths can propose the same members — the key is the
+// membership, so the report never shows one cluster twice.
+const mergeClusters = (clusters) => {
+	const merged = new Map();
+	for (const cluster of clusters) {
+		const members = cluster.members || [];
+		const key = members.map((member) => `${member.path}#${member.name}`).join("|");
+		if (!merged.has(key)) merged.set(key, { ...cluster, name: trashClusterName(members) });
+	}
+	return [...merged.values()];
+};
+
 export {
+	mergeClusters,
 	splitTrashClusters,
 	collectTrashClusters,
 	trashClusterName,

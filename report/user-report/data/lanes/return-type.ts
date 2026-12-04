@@ -10,8 +10,12 @@
 // anchor when a side has no return expression).
 
 import { segmentPairs } from "@md-code/sections/code-diff/model";
+import { percent, shareLabel } from "@md-code/utils/format";
+import { ratio } from "@md-code/utils/math";
 import { segmentsToEnds, stubConnection } from "./lane-data";
-import { pieceWord } from "@md-code/utils-uniqueness/evidence";
+
+/** A 0..1 share the way every surface prints it. */
+const asPercent = (share: number): string => percent(share, { cap: 99.9, decimalsFrom: 99 });
 
 const textOfCell = (cell) =>
 	cell == null ? "" : cell.words ? cell.words.map((word) => word.text).join("") : (cell.text ?? "");
@@ -96,7 +100,7 @@ export const buildReturnTypeLanes = (
 	// `promise<{…}> ≡ promise<{…}>` — the code already shows them; the percent
 	// says how far the two written types agree (exact = bare word).
 	const returnTypeWord = returnInferred ? "return type (inferred)" : "return type";
-	const returnTypeLabel = (degree) => pieceWord(returnTypeWord, degree, 1);
+	const returnTypeLabel = (degree) => shareLabel(returnTypeWord, ratio(degree, 1), asPercent);
 	const leftReturnPresent = Boolean(returnFact?.leftPresent);
 	const rightReturnPresent = Boolean(returnFact?.rightPresent);
 	if (leftReturnPresent && rightReturnPresent) {
@@ -130,7 +134,7 @@ export const buildReturnTypeLanes = (
 	// The ROLE ribbon, on the return expression range both sides.
 	const roleWord = "return role";
 	const roleDegree = leftRole === rightRole ? 1 : 0.5;
-	const roleLabel = pieceWord(roleWord, roleDegree, 1);
+	const roleLabel = shareLabel(roleWord, ratio(roleDegree, 1), asPercent);
 	const leftRoleAnchor = returnExpressionRange(leftCandidate, 0) ?? leftReturn;
 	const rightRoleAnchor = returnExpressionRange(rightCandidate, 1) ?? rightReturn;
 	if (leftRole != null && rightRole != null) {

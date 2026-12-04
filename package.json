@@ -2,7 +2,7 @@
   "name": "@md-code/utils-uniqueness",
   "version": "0.3.3",
   "private": false,
-  "description": "ESLint rule and CLI that find duplicate utility functions by comparing signature, structure, AST and control flow against a canonical utils folder.",
+  "description": "ESLint rule that finds duplicate utility functions by comparing signature, structure, AST and control flow against a canonical utils folder.",
   "license": "Apache-2.0",
   "author": "DrBoria <dr.boria@gmail.com>",
   "repository": {
@@ -23,13 +23,10 @@
     "typescript"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13.0"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "bin": {
-    "md-code-utils-uniqueness": "dist/main.js"
-  },
   "files": [
     "dist/",
     "report/user-report/src/",
@@ -39,7 +36,11 @@
   "exports": {
     ".": "./dist/index.js",
     "./plugin": "./dist/index.js",
-    "./config": "./dist/config.js",
+    "./rule": "./dist/rule.js",
+    "./config/defaults": "./dist/config/defaults.js",
+    "./config/paths": "./dist/config/paths.js",
+    "./matcher": "./dist/matcher/index.js",
+    "./report/errorTypes/codes": "./dist/report/errorTypes/codes/index.js",
     "./report": "./dist/report/index.js",
     "./package.json": "./package.json",
     "./*": "./dist/*.js",
@@ -58,9 +59,6 @@
     "build": "npm run clean && tsc -p tsconfig.json && npm run prebuild:report",
     "prebuild:report": "node scripts/build-report-bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "gen:catalog": "node dist/main.js",
-    "overview": "node dist/main.js --overview",
-    "report": "node dist/main.js --report",
     "test": "vitest run",
     "lint": "eslint .",
     "prepublishOnly": "npm run build && vitest run --no-file-parallelism"
@@ -70,14 +68,20 @@
     "@md-code/sections": "workspace:^"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.1.0",
+    "@eslint/js": "^9.9.1",
     "@md-code/components": "workspace:^",
-    "@md-code/config": "workspace:^",
     "@md-code/sections": "workspace:^",
     "@md-code/styles": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
     "esbuild": "^0.28.2",
+    "eslint-plugin-anti-trojan-source": "^1.1.1",
+    "eslint-plugin-import": "^2.29.1",
+    "eslint-plugin-security": "^3.0.1",
     "prismjs": "^1.30.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

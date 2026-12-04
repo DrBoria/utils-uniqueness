@@ -16,11 +16,11 @@
 // working without a path change; each one is now a thin read of the generic
 // primitive, not a second implementation.
 
-import { atLeast, clamp01, ratio, saturate } from "@md-code/utils/math";
+import { clamp01, ratio, saturate } from "@md-code/utils/math";
 import { combine, effectiveMass as massOf, runDiscount as discountAt, runPieces as piecesOf, weigh } from "@md-code/utils/evidence";
 import type { Observation } from "@md-code/utils/evidence";
-import { percent, shareLabel } from "@md-code/utils/format";
-import { EVIDENCE_LIMITS } from "./constants";
+import { percent } from "@md-code/utils/format";
+import { EVIDENCE_LIMITS } from "./config/defaults";
 
 export { clamp01, saturate, combine };
 export type { Observation };
@@ -50,18 +50,11 @@ const coverageScore = (matched: number, total: number): number => ratio(matched,
 /** The same share under the name the AST side uses. */
 const correspondence = (matched: number, total: number): number => ratio(matched, total);
 
-/** Whether the accumulated evidence mass clears a gate. */
-const hasEnoughEvidence = (mass: number, min: number): boolean => atLeast(mass, min);
-
 /** One group's value, weighed by how much that group stands for overall. */
 const weighed = (value: number, weight: number, groups: number): number => weigh(value, weight, groups);
 
 /** A share as the reader sees it: whole below 99, one decimal above it. */
 const percentOf = (value: number): string => percent(value, { cap: 99.9, decimalsFrom: 99 });
-
-/** One item's label: the bare word when the share is whole, else `word · 62%`. */
-const pieceWord = (word: string, matched: number, total: number): string =>
-	shareLabel(word, ratio(matched, total), percentOf);
 
 /** The mean of rows, weighted by how many items each row stands for. */
 const meanOf = (rows: readonly WeightedRow[]): number => {
@@ -135,10 +128,8 @@ export { RELIABILITY, GROUP_WEIGHT };
 export {
 	coverageScore,
 	correspondence,
-	hasEnoughEvidence,
 	weighed,
 	percentOf,
-	pieceWord,
 	meanOf,
 	runDiscount,
 	runPieces,

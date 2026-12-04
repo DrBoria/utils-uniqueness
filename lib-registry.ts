@@ -30,8 +30,9 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 
 import { warn } from "./report/output";
-import { MAX_LIBS, MAX_EXPORTS_PER_LIB, BUDGET_MS, CODE } from "./constants";
 import { render } from "./report/errorTypes/codes";
+import { MAX_LIBS, MAX_EXPORTS_PER_LIB, BUDGET_MS } from "./config/defaults";
+import { CODE } from "./constants";
 
 const hash = (s) => crypto.createHash("md5").update(s).digest("hex");
 

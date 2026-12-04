@@ -1,44 +1,33 @@
 "use strict";
 
+import { atLeast, clamp01 } from "@md-code/utils/math";
+
+import { SIGNALS } from "./report/errorTypes/vocabulary/labels";
+import { KIND } from "./constants";
+import { combine, weighed, effectiveMass } from "./evidence";
+import type { Observation } from "./evidence";
+import { PHRASES, fill } from "./report/errorTypes/vocabulary/phrases";
+import { render } from "./report/errorTypes/codes";
+import { num, pct, showValue } from "./report/errorTypes/vocabulary/format";
+import { labelOfEvidence } from "./report/errorTypes/vocabulary/evidence";
+import { gatePhrase } from "./report/errorTypes/vocabulary/gates";
+import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS, GATE_LIMITS, TRASH_THRESHOLD, SUSPICIOUS_THRESHOLD, MAX_TRASH_DEPTH, MAX_TRASH_NODES, SIMILAR_FANOUT_CAP, SIZE_RATIO } from "./config/defaults";
+import { canSeeCanon } from "./config/paths";
+import { SIGNAL, SIGNAL_ORDER, TIER, VETO, DUPLICATE_GATES, SIMILAR_GATES, TONE, CODE, PREDICATE_NAME_RE, STATUS_FIELDS, BRANCH_KINDS, PREDICATE_KINDS, COMPARISON_OPS, LOGICAL_OPS, TRASH_OPS } from "./constants";
+
+import type { Entity } from "./corpus";
+import type { Options } from "./index/workflow";
+
 // Four comparison groups, each weighted. The verdict is the weight-normalized
 // sum of the group scores, clamped to [0,1], then tiered against thresholds.
 //
 // Everything this file compares a number against comes from ./constants — the
 // engine owns the ARITHMETIC, never the limits.
 
-import {
-	SIGNAL,
-	SIGNAL_ORDER,
-	TIER,
-	VETO,
-	DUPLICATE_GATES,
-	SIMILAR_GATES,
-	TONE,
-	CODE,
-	DEFAULT_WEIGHTS,
-	DEFAULT_THRESHOLDS,
-	GATE_LIMITS,
-	TRASH_THRESHOLD,
-	SUSPICIOUS_THRESHOLD,
-	MAX_TRASH_DEPTH,
-	MAX_TRASH_NODES,
-	PREDICATE_NAME_RE,
-	STATUS_FIELDS,
-	BRANCH_KINDS,
-	PREDICATE_KINDS,
-	COMPARISON_OPS,
-	LOGICAL_OPS,
-	TRASH_OPS,
-} from "./constants";
-import { combine, weighed, effectiveMass, hasEnoughEvidence } from "./evidence";
-import type { Observation } from "./evidence";
-
 // The comparison groups, in the order the report reads them. Never a bare
 // string: `SIGNAL.ControlFlow` cannot be mistyped into a group that silently
 // stops being scored.
 const GROUPS = SIGNAL_ORDER;
-
-const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
 const resolveWeights = (opts) => {
 	const w = (opts && opts.weights) || {};
@@ -290,7 +279,7 @@ const decide = (candidate, canon, ctx) => {
 	// floor the pair gets NO tier at all — neither error nor warn.
 	const evidence = elementObservationsOf(signals);
 	const mass = effectiveMass(evidence.observations);
-	if (evidence.measured && !hasEnoughEvidence(mass, MIN_EVIDENCE_PIECES)) vetoes.push(VETO.ThinEvidence);
+	if (evidence.measured && !atLeast(mass, MIN_EVIDENCE_PIECES)) vetoes.push(VETO.ThinEvidence);
 	const canDuplicate = vetoes.every((v) => !DUPLICATE_VETOES.has(v));
 	// When the two thresholds are equal every finding that passes IS an error:
 	// a pair that clears the single cut is a copy, never "only a warning".
@@ -331,6 +320,199 @@ const bestOf = (matches) =>
 	[...matches].sort(
 		(a, b) => b.decision.confidence - a.decision.confidence || a.canon.name.localeCompare(b.canon.name),
 	)[0] || null;
+
+// ═══ PAIRING: WHO IS ASKED, AND WHAT THE MATCHER ANSWERED ═══════════════════
+// Which two functions are worth comparing at all, what the matcher answered, and
+// how one pair is identified twice (once in a build, once in a live buffer). The
+// matcher is INJECTED as `signalsOf` instead of imported: `matcher/index.ts`
+// imports this file for its weights and thresholds, so reaching back into it
+// from here would close a cycle.
+
+/** One decided application-vs-canonical pair: who was compared and what came out. */
+type Match = {
+	app: Entity;
+	canon: Entity;
+	decision: { confidence: number; tier: string; reason?: string; signals?: unknown };
+	tier: string;
+	reason?: string;
+};
+
+// `matchAppPairs` compares two app functions, so the second side is a peer, not
+// a canonical util — and the clusterers read `peer`, not `canon`.
+/** One decided application-vs-application pair: the second side is a `peer`. */
+type PeerMatch = {
+	app: Entity;
+	peer: Entity;
+	decision: { confidence: number; tier: string; reason?: string; signals?: unknown };
+	tier: string;
+	reason?: string;
+};
+
+/** A pair a filter rejected, kept with the reason so the page can list it. */
+type FilterItem = {
+	match: Match;
+	filter: string;
+	code: string;
+	params: Record<string, unknown>;
+	reason: string;
+};
+
+/** What a filter said about a match: nothing (kept) or the code and its params. */
+type Verdict = { code: string; params?: Record<string, unknown> } | undefined;
+
+/** The matcher handed to the pairing: pruned before scoring, or the four signals. */
+type SignalsOf = (a: Entity, b: Entity, config: Options) => { pruned?: boolean; signals?: unknown };
+
+/** The body size the pair is judged on; an entity without a count is zero. */
+const sizeOf = (item: Entity): number => (typeof item.nodes === "number" ? item.nodes : 0);
+
+// `name#anon@line` markers aside, a name nested deeper keeps its ancestor as a
+// dot-prefix: `load` inside `store.load` is not a pair worth reporting.
+const nestedName = (inner: string, outer: string): boolean => {
+	const head = inner.split("#")[0] ?? inner;
+	const base = outer.split("#")[0] ?? outer;
+
+	return head === base || head.startsWith(`${base}.`) || head.endsWith(`.${base}`);
+};
+
+const sameNesting = (a: string, b: string): boolean => nestedName(a, b) || nestedName(b, a);
+
+const rangeOf = (entity: Entity): { start: number; end: number } => {
+	const line = typeof entity.line === "number" ? entity.line : 0;
+	const endLine = typeof entity.endLine === "number" ? entity.endLine : line;
+
+	return { start: line, end: endLine };
+};
+
+const overlaps = (a: Entity, b: Entity): boolean => {
+	if (a.path !== b.path) return false;
+	const one = rangeOf(a);
+	const two = rangeOf(b);
+
+	return one.start <= two.end && two.start <= one.end;
+};
+
+/** Whether two bodies are close enough in size to be a copy of one another. */
+const appPairSizeComparable = (a: Entity, b: Entity): boolean => {
+	const one = sizeOf(a);
+	const two = sizeOf(b);
+	if (one === 0 && two === 0) return true;
+
+	return one <= two * SIZE_RATIO && two <= one * SIZE_RATIO;
+};
+
+const candidatePairKey = (entity: Entity): string => `${entity.path}#${entity.name}`;
+
+const decideFor = (
+	candidate: Entity,
+	canon: Entity,
+	signals: unknown,
+	config: Options,
+): { confidence: number; tier: string; reason?: string; signals?: unknown } =>
+	decide(candidate, canon, { signals, weights: config.weights, thresholds: config.thresholds }) as {
+		confidence: number;
+		tier: string;
+		reason?: string;
+		signals?: unknown;
+	};
+
+/** Every application function against every canonical util worth asking about. */
+const matchPairs = (
+	appUtils: readonly Entity[],
+	canonUtils: readonly Entity[],
+	config: Options,
+	signalsOf: SignalsOf,
+): Match[] => {
+	const out: Match[] = [];
+	const seen = new Set<string>();
+	for (const app of appUtils) {
+		for (const canon of canonUtils) {
+			if (canon.path === app.path && (sameNesting(app.name, canon.name) || overlaps(app, canon))) continue;
+			if (!canSeeCanon(app.path, canon.path, config.utilsFolder)) continue;
+			if (!appPairSizeComparable(app, canon)) continue;
+			const signals = signalsOf(app, canon, config);
+			if (signals.pruned) continue;
+			const decision = decideFor(app, canon, signals.signals, config);
+			if (!decision.tier) continue;
+			const key = [candidatePairKey(app), candidatePairKey(canon)].sort().join(" => ");
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({ app, canon, decision, tier: decision.tier, reason: decision.reason });
+		}
+	}
+
+	return out;
+};
+
+// Application code against application code: no canonical anchor, so the pair is
+// symmetric and the second side is a `peer`.
+/** Every application function against every other, symmetric and peer-sided. */
+const matchAppPairs = (
+	appUtils: readonly Entity[],
+	config: Options,
+	trashSet: ReadonlySet<Entity> | undefined,
+	signalsOf: SignalsOf,
+): PeerMatch[] => {
+	const out: PeerMatch[] = [];
+	const seen = new Set<string>();
+	for (let i = 0; i < appUtils.length; i += 1) {
+		for (let j = i + 1; j < appUtils.length; j += 1) {
+			const a = appUtils[i] as Entity;
+			const b = appUtils[j] as Entity;
+			if (a.path === b.path && (sameNesting(a.name, b.name) || overlaps(a, b))) continue;
+			if (trashSet && trashSet.has(a) !== trashSet.has(b)) continue;
+			if (!appPairSizeComparable(a, b)) continue;
+			const signals = signalsOf(a, b, config);
+			if (signals.pruned) continue;
+			const decision = decideFor(a, b, signals.signals, config);
+			if (!decision.tier) continue;
+			const key = [candidatePairKey(a), candidatePairKey(b)].sort().join(" => ");
+			if (seen.has(key)) continue;
+			seen.add(key);
+			out.push({ app: a, peer: b, decision: { ...decision, signals: signals.signals }, tier: decision.tier, reason: decision.reason });
+		}
+	}
+
+	return out;
+};
+
+const pairKey = (match: Match): string => `${match.app.path}#${match.app.name}=>${match.canon.path}#${match.canon.name}`;
+
+// One line per pair, the best one: the same pair may be reached twice (a canon in
+// two folders) and the page must not print it twice.
+/** Keeps the best row per pair when the same pair is reached more than once. */
+const dedupPairs = (matches: readonly Match[]): Match[] => {
+	const best = new Map<string, Match>();
+	for (const match of matches) {
+		const key = pairKey(match);
+		const current = best.get(key);
+		if (!current || match.decision.confidence > current.decision.confidence) best.set(key, match);
+	}
+
+	return [...best.values()];
+};
+
+// A helper that really does look like ten canonicals is a "similar" x10 wall of
+// noise; the two closest are the report.
+/** Caps a warn-tier "similar" wall of canons at the closest few. */
+const capSimilarFanout = (matches: readonly Match[]): Match[] => {
+	const groups = new Map<string, Match[]>();
+	const fixed: Match[] = [];
+	for (const match of matches) {
+		if (match.decision.tier !== TIER.Warn) {
+			fixed.push(match);
+			continue;
+		}
+		const key = `${match.app.path}#${match.app.name}`;
+		groups.set(key, [...(groups.get(key) ?? []), match]);
+	}
+	for (const list of groups.values()) {
+		list.sort((a, b) => b.decision.confidence - a.decision.confidence || a.canon.name.localeCompare(b.canon.name));
+		fixed.push(...list.slice(0, SIMILAR_FANOUT_CAP));
+	}
+
+	return fixed;
+};
 
 // ---------------------------------------------------------------------------
 // Trash detection — a per-candidate decision, independent of any pairwise
@@ -489,13 +671,6 @@ const isTrash = (candidate) => !isAnonymous(candidate) && trashScore(candidate) 
 // the moment the thresholds changed.
 // ---------------------------------------------------------------------------
 
-import { SIGNALS } from "./report/errorTypes/vocabulary/labels";
-import { KIND } from "./constants";
-import { PHRASES, fill } from "./report/errorTypes/vocabulary/phrases";
-import { render } from "./report/errorTypes/codes";
-import { num, pct, showValue } from "./report/errorTypes/vocabulary/format";
-import { labelOfEvidence } from "./report/errorTypes/vocabulary/evidence";
-import { gatePhrase } from "./report/errorTypes/vocabulary/gates";
 
 const chips = (evidence) =>
 	Object.entries(evidence ?? {})
@@ -590,4 +765,14 @@ export {
 	isAnonymous,
 	TRASH_THRESHOLD,
 	SUSPICIOUS_THRESHOLD,
+	appPairSizeComparable,
+	capSimilarFanout,
+	dedupPairs,
+	matchAppPairs,
+	matchPairs,
+	sizeOf,
+	type FilterItem,
+	type Match,
+	type PeerMatch,
+	type Verdict,
 };

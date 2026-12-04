@@ -25,12 +25,11 @@ import { CODE, KIND } from "@md-code/utils-uniqueness/constants";
 const CODES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
 	[CODE.Duplicate]: { kind: KIND.Duplicate, sentence: (p) => fill(PHRASES.duplicate, p) },
-	[CODE.Similar]: { kind: KIND.Similar, sentence: (p) => fill(PHRASES.similar, p) },
 	[CODE.PartDuplicate]: { kind: KIND.Part, sentence: (p) => fill(PHRASES.partDuplicate, p) },
 	[CODE.MissingUtil]: { kind: KIND.Missing, sentence: (p) => fill(PHRASES.missing, p) },
 	[CODE.CrossFileCopy]: { kind: KIND.Cluster, sentence: (p) => fill(PHRASES.cluster, p) },
 	[CODE.TrashOneLiner]: { kind: KIND.Trash, sentence: (p) => fill(PHRASES.trash, p) },
-	[CODE.FilteredOut]: { kind: KIND.Dropped, sentence: (p) => fill(PHRASES.similar, p) },
+	[CODE.FilteredOut]: { kind: KIND.Dropped, sentence: (p) => fill(PHRASES.filteredOut, p) },
 
 	// ── Explanations ────────────────────────────────────────────────────────
 	[CODE.Confidence]: { kind: null, sentence: (p) => fill(PHRASES.confidence, p) },
@@ -47,7 +46,6 @@ const CODES = {
 	[CODE.OptionValue]: { kind: null, sentence: (p) => fill(MESSAGES.optionValue, p) },
 	[CODE.OptionInvalid]: { kind: null, sentence: (p) => fill(MESSAGES.optionInvalid, p) },
 	[CODE.UnknownArgument]: { kind: null, sentence: (p) => fill(MESSAGES.unknownArgument, p) },
-	[CODE.NoScanRoots]: { kind: null, sentence: () => MESSAGES.noScanRoots },
 	[CODE.RootsMissing]: { kind: null, sentence: (p) => fill(MESSAGES.rootsMissing, p) },
 	[CODE.NoFilesFound]: { kind: null, sentence: (p) => fill(MESSAGES.noFilesFound, p) },
 	[CODE.RepoRootConflict]: { kind: null, sentence: (p) => fill(MESSAGES.repoRootConflict, p) },
@@ -77,6 +75,6 @@ const render = (code, params?) => {
 const kindOfCode = (code) => CODES[code]?.kind ?? null;
 
 // The finding class for a code, with the shared label/colour of that class.
-const metaOfCode = (code) => kindOf(kindOfCode(code) ?? KIND.Similar);
+const metaOfCode = (code) => kindOf(kindOfCode(code) ?? KIND.Duplicate);
 
 export { CODES, render, kindOfCode, metaOfCode };

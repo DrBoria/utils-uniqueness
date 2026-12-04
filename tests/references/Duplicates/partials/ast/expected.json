@@ -1,0 +1,16 @@
+{
+	"findings": [
+		{
+			"path": "b.ts",
+			"line": 9,
+			"code": "partDuplicate"
+		}
+	],
+	"partials": [
+		{
+			"path": "b.ts",
+			"line": 9,
+			"code": "partDuplicate"
+		}
+	]
+}
