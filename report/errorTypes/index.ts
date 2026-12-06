@@ -37,7 +37,6 @@ const place = (item) => ({
 });
 
 const conf = (value) => (Number.isFinite(value) ? value.toFixed(2) : "n/a");
-const pct = (value) => (Number.isFinite(value) ? `${Math.round(value * 100)}%` : "n/a");
 
 // An id is `path#name`: a name's own `#anon@N` suffix must not read as the path
 // separator, so the `#` inside a name is spelled `@` in the id only (the display
@@ -91,8 +90,7 @@ const finding = ({
 
 const pairFinding = (match, { inLayer }) => {
 	const decision = explain(match.decision, { nodes: match.app.nodes });
-	// The KIND is the geometry: a pair is a `duplicate` whatever its tier. The
-	// seriousness is the tier (`error` / `warn`), decided by the thresholds.
+	// The KIND is the geometry: a pair is a `duplicate` whatever its tier.
 	const code = CODE.Duplicate;
 
 	return finding({
@@ -101,7 +99,8 @@ const pairFinding = (match, { inLayer }) => {
 		params: {
 			left: `\`${match.app.name}\``,
 			right: `\`${match.canon.name}\``,
-			confidence: `${conf(decision.confidence)} (${pct(decision.confidence)})`,
+			score: conf(decision.score),
+			signals: decision.signals.map((row) => `${row.key} ${conf(row.score)}`).join(", "),
 		},
 		left: { ...place(match.app), side: inLayer ? SIDE.Utils : SIDE.App },
 		right: { ...place(match.canon), side: SIDE.Utils },
@@ -127,7 +126,8 @@ const droppedFinding = (dropped, { inLayer }) => {
 		params: {
 			left: `\`${match.app.name}\``,
 			right: `\`${match.canon.name}\``,
-			confidence: `${conf(decision.confidence)} (${pct(decision.confidence)})`,
+			score: conf(decision.score),
+			signals: decision.signals.map((row) => `${row.key} ${conf(row.score)}`).join(", "),
 		},
 		left: { ...place(match.app), side: inLayer ? SIDE.Utils : SIDE.App },
 		right: { ...place(match.canon), side: SIDE.Utils },
@@ -151,7 +151,7 @@ const partFinding = (row, index, { inLayer }) => {
 		params: {
 			left: `\`${row.owner}\``,
 			right: `\`${best.util}\` from \`${best.path}\``,
-			confidence: `${conf(best.confidence)} (${pct(best.confidence)})`,
+			confidence: conf(best.confidence),
 		},
 		left: {
 			name: `${row.owner} › <${row.tag}>`,
@@ -264,7 +264,7 @@ export {
 	clusterFinding,
 	trashFinding,
 	droppedFinding,
+	idName,
 	place,
 	conf,
-	pct,
 };

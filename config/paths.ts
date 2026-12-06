@@ -6,9 +6,12 @@
 // so the index and the rule classify a file the same way.
 //
 // Which files are read is NOT decided here: the index is exactly what ESLint lints
-// for this rule (`corpus.ts` → `scanScope`, over `@md-code/utils/node/index-files`).
+// for this rule (`scope/` — one `lintFiles` call, nothing else).
+
+import * as path from "node:path";
 
 import { minimatch } from "minimatch";
+import { canonicalRoot, relPosix } from "@md-code/utils/fs";
 
 type Matcher = (relPath: string) => boolean;
 
@@ -40,12 +43,23 @@ const matchesPath = (matcher: Matcher, relPath: string): boolean => {
 	return base !== relPath && matcher(base);
 };
 
-const normalizeFolders = (folders: readonly (string | { path: string })[] | null | undefined): string[] => {
+// A folder names either a place INSIDE the analysed repo (`packages/utils/`, matched
+// as a prefix of repo-relative paths) or one OUTSIDE it (`../../packages/utils`,
+// resolved and parsed as external canon). The shared fs primitives spell both:
+// `canonicalRoot` resolves `..` and symlinks, `relPosix` answers which side of the
+// root the folder landed on.
+const normalizeFolders = (folders: readonly (string | { path: string })[] | null | undefined, root?: string): string[] => {
 	return (folders ?? [])
 		.map((folder) => {
 			const raw = typeof folder === "object" && folder !== null ? folder.path : folder;
 			let value = String(raw).trim().split("\\").join("/");
 			while (value.startsWith("./")) value = value.slice(2);
+			// ONE PATH FORM: a folder is named the way the caller wrote it. An
+			// absolute folder is made relative to the root, so no machine path enters
+			// the index or the page; `../` stays the caller's own `../`.
+			if (root !== undefined && path.isAbsolute(value)) {
+				value = relPosix(canonicalRoot(root), canonicalRoot(value));
+			}
 			if (!value.endsWith("/")) value += "/";
 
 			return value;

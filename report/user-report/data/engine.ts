@@ -32,7 +32,7 @@ type CatalogSide = {
 	column?: number | null;
 };
 
-type CatalogDecision = { confidence?: number; tier?: string; reason?: string; signals?: unknown };
+type CatalogDecision = { confidence?: number; score?: number; tier?: string; kind?: string; reason?: string; signals?: unknown };
 
 /** A cluster: the canonical util it wants plus every application copy of it. */
 type CatalogCluster = { name?: string; canon?: CatalogSide; members?: CatalogSide[]; matches?: CatalogMatch[] };
@@ -57,7 +57,9 @@ type CatalogMatch = {
 	a?: CatalogSide;
 	b?: CatalogSide;
 	confidence?: number;
+	score?: number;
 	tier?: string;
+	kind?: string;
 	reason?: string;
 	signals?: unknown;
 	app?: CatalogSide;
@@ -217,9 +219,8 @@ type PageDecision = {
 
 /**
  * One row of the page's Findings list — the shape every screen reads. The row is a
- * verdict that was already made: `kind` says what it is, `confidence` and
- * `decision` say why, `left`/`right` say where, and `hasPair` says a diff was
- * built for it.
+ * verdict that was already made: `kind` says what it is, `score` and `decision`
+ * say why, `left`/`right` say where, and `hasPair` says a diff was built for it.
  */
 type PageFinding = {
 	id: string;
@@ -233,7 +234,7 @@ type PageFinding = {
 	severityColor?: string;
 	left: PageSide;
 	right?: PageSide | null;
-	confidence?: number | null;
+	score?: number | null;
 	message?: string;
 	fix?: { action?: string; text?: string; target?: unknown } | null;
 	decision?: PageDecision | null;
@@ -248,9 +249,14 @@ type Verdict = {
 	a: Place | null;
 	b: Place | null;
 	confidence: number | null;
+	/** The final score the engine decided on (`S × C`). */
+	score: number | null;
 	tier: string | null;
+	kind: string | null;
 	reason: string;
 	signals: Record<string, number>;
+	/** The engine's own decision, kept verbatim for the verdict panel. */
+	engine?: unknown;
 };
 
 /** The formula the run used, so the page explains the real thresholds. */
@@ -278,6 +284,22 @@ const scoresOf = (signals: unknown): Record<string, number> => {
 	return scores;
 };
 
+// The engine's own categories, read from the decision it left verbatim: each one
+// with its `score` AND its `n` (how many valid observations were compared). Null
+// when the decision carries no such categories (a catalog-only verdict).
+const engineSignalsOf = (engine: unknown): Record<string, { score?: number; n?: number }> | null => {
+	if (!engine || typeof engine !== "object") return null;
+	const signals = (engine as { signals?: unknown }).signals;
+	if (!signals || typeof signals !== "object") return null;
+
+	return signals as Record<string, { score?: number; n?: number }>;
+};
+
+// A catalog-only verdict states bare scores; `explain` reads `{ score, n? }`.
+// Same number, same sentence — only the shape is lifted.
+const signalsOfScores = (scores: Record<string, number>): Record<string, { score: number }> =>
+	Object.fromEntries(Object.entries(scores).map(([key, score]) => [key, { score }]));
+
 const placeOf = (side: CatalogSide | undefined): Place | null => {
 	if (!side) return null;
 	const file = side.sourceFile ?? side.path ?? null;
@@ -300,14 +322,22 @@ const verdictOf = (match: CatalogMatch): Verdict => {
 		: isNumber(decision.confidence)
 			? decision.confidence
 			: null;
+	const score = isNumber(match.decision?.score)
+		? match.decision.score
+		: isNumber(match.score)
+			? match.score
+			: confidence;
 
 	return {
 		a: placeOf(match.a ?? match.app),
 		b: placeOf(match.b ?? match.canon),
 		confidence,
+		score,
 		tier: match.tier ?? decision.tier ?? null,
+		kind: match.kind ?? decision.kind ?? null,
 		reason: match.reason ?? decision.reason ?? "",
 		signals: scoresOf(match.signals ?? decision.signals),
+		engine: match.decision ?? null,
 	};
 };
 
@@ -365,11 +395,12 @@ const tierOfRow = (row: CatalogFinding, verdict: Verdict | undefined): string =>
 	verdict?.tier ?? (row.severity === 2 ? TIER.Error : TIER.Warn);
 
 const findingOf = (row: CatalogFinding, verdict: Verdict | undefined, at: number, tuning: Tuning): PageFinding => {
-	const kind = KIND.Duplicate;
+	const kind = verdict?.kind === KIND.DuplicatedPart ? KIND.DuplicatedPart : KIND.Duplicate;
 	const tier = tierOfRow(row, verdict);
 	const meta = kindOf(kind);
 	const badge = severityBadge(tier);
 	const confidence = verdict?.confidence ?? null;
+	const score = verdict?.score ?? null;
 	// The decision panel, from the engine's own numbers and formula. `explain` is
 	// the ONE writer of "why": the page cannot word a verdict differently than the
 	// terminal, because it does not word it at all.
@@ -377,8 +408,13 @@ const findingOf = (row: CatalogFinding, verdict: Verdict | undefined, at: number
 		? explain(
 				{
 					confidence: confidence ?? 0,
+					score: score ?? undefined,
 					tier: verdict.tier ?? TIER.Error,
-					signals: Object.fromEntries(Object.entries(verdict.signals).map(([key, score]) => [key, { score }])),
+				// Each category AS THE ENGINE SCORED IT — `score` AND `n` (how many
+				// observations were compared) — so the legend can state the size of the
+				// evidence. `Verdict.signals` keeps bare scores for the readers that rank
+				// categories; the engine's own decision is kept verbatim in `engine`.
+				signals: engineSignalsOf(verdict.engine) ?? signalsOfScores(verdict.signals),
 					weights: tuning.weights,
 					thresholds: tuning.thresholds,
 				},
@@ -413,12 +449,12 @@ const findingOf = (row: CatalogFinding, verdict: Verdict | undefined, at: number
 		severityColor: badge.color,
 		left,
 		right: verdict?.b ? { ...verdict.b, side: SIDE.Utils } : null,
-		confidence,
+		score,
 		// The sentence the rule already printed — rendered once, in `render`.
 		message: row.message ?? "",
 		fix: verdict?.b ? asks.useCanonical(verdict.b) : asks.none(),
 		decision,
-		evidence: { reason: verdict?.reason ?? "" },
+		evidence: { reason: verdict?.reason ?? "", engine: verdict?.engine ?? null },
 	};
 };
 

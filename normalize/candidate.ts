@@ -4,6 +4,7 @@ import { buildSignature } from "./signature";
 import * as tree_ from "./tree";
 import { buildControlFlow } from "./control-flow";
 import { buildAst } from "./ast";
+import { usagesOf } from "@md-code/utils-uniqueness/entities/tree/usage";
 
 // One site per (name, line, column): the declaration half comes from the raw
 // descriptor and the body half from the tree, and the two overlap by design —
@@ -97,7 +98,7 @@ const lookupCandidate = (index, place, expectedReturnType = null) => {
 // i.e. after normalization and unrolling — never on raw source.
 // ---------------------------------------------------------------------------
 
-const buildCandidate = (descriptor, config) => {
+const buildCandidate = (descriptor, _config) => {
 	const body = descriptor.bodyTree;
 
 	return {
@@ -111,20 +112,23 @@ const buildCandidate = (descriptor, config) => {
 		// The structural answers — one value each, never a pair of halves:
 		//   names        every name the function DECLARES, with line and column
 		//                (its own name, its parameters, its body's declarations)
-		//   sideEffects  what it does to the world, with the sentence per effect
 		//   calls        the call targets it names
 		//   nodes        how big it is
 		//   structure    whether the shape is worth comparing, and on what evidence
 		names: uniqueSites([...(descriptor.declaredSites ?? []), ...tree_.names(body)]),
-		sideEffects: tree_.sideEffects(body, descriptor.flags),
 		calls: tree_.callTargets(body),
 		nodes: tree_.nodes(body),
 		structure: tree_.structure(body),
+		// Every declaration this body merely USES, resolved by the parser: two bodies
+		// that share one of them are not copies of it.
+		usages: usagesOf(body),
 	};
 };
 
 // A "part" candidate (a contiguous block inside a function body) is treated as
-// a partial duplicate — the matchers restrict the canonical side to the part.
-const buildPartCandidate = (part, config) => buildCandidate({ ...part, partial: true }, config);
+// partial duplicate — the matchers restrict the canonical side to the part's own
+// constructs. Built only by a caller that has a block; the whole-function path
+// never takes this route.
+const buildPartCandidate = (part, _config) => buildCandidate({ ...part, partial: true }, _config);
 
 export { buildCandidate, buildPartCandidate, candidateKey, candidateNameKey, candidateIndex, lookupCandidate };

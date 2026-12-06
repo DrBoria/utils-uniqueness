@@ -7,14 +7,15 @@
 
 import { render } from "@md-code/utils-uniqueness/report/errorTypes/codes";
 
-import type { FilterItem, Match, Verdict } from "@md-code/utils-uniqueness/decision-maker";
+import type { FilterItem, Match, VerdictOfFilter } from "@md-code/utils-uniqueness/decision-maker";
 
+import * as dropAnonymous from "./anonymous";
 import * as dropNoStructure from "./no-structure";
 import * as dropUsages from "./usages";
 
-const FILTERS = [dropUsages, dropNoStructure];
+const FILTERS = [dropAnonymous, dropUsages, dropNoStructure];
 
-const filterVerdict = (match: Match, filter: (typeof FILTERS)[number]): Verdict =>
+const filterVerdict = (match: Match, filter: (typeof FILTERS)[number]): VerdictOfFilter =>
 	filter.test(match) as { code: string; params?: Record<string, unknown> } | undefined;
 
 const applyFilters = (matches: readonly Match[]): { kept: Match[]; dropped: FilterItem[] } => {

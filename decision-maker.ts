@@ -1,367 +1,126 @@
 "use strict";
 
-import { atLeast, clamp01 } from "@md-code/utils/math";
-
-import { SIGNALS } from "./report/errorTypes/vocabulary/labels";
-import { KIND } from "./constants";
-import { combine, weighed, effectiveMass } from "./evidence";
-import type { Observation } from "./evidence";
-import { PHRASES, fill } from "./report/errorTypes/vocabulary/phrases";
-import { render } from "./report/errorTypes/codes";
-import { num, pct, showValue } from "./report/errorTypes/vocabulary/format";
-import { labelOfEvidence } from "./report/errorTypes/vocabulary/evidence";
-import { gatePhrase } from "./report/errorTypes/vocabulary/gates";
-import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS, GATE_LIMITS, TRASH_THRESHOLD, SUSPICIOUS_THRESHOLD, MAX_TRASH_DEPTH, MAX_TRASH_NODES, SIMILAR_FANOUT_CAP, SIZE_RATIO } from "./config/defaults";
-import { canSeeCanon } from "./config/paths";
-import { SIGNAL, SIGNAL_ORDER, TIER, VETO, DUPLICATE_GATES, SIMILAR_GATES, TONE, CODE, PREDICATE_NAME_RE, STATUS_FIELDS, BRANCH_KINDS, PREDICATE_KINDS, COMPARISON_OPS, LOGICAL_OPS, TRASH_OPS } from "./constants";
-
-import type { Entity } from "./corpus";
-import type { Options } from "./index/workflow";
-
-// Four comparison groups, each weighted. The verdict is the weight-normalized
-// sum of the group scores, clamped to [0,1], then tiered against thresholds.
+// ── THE VERDICT ─────────────────────────────────────────────────────────────
 //
-// Everything this file compares a number against comes from ./constants — the
-// engine owns the ARITHMETIC, never the limits.
-
-// The comparison groups, in the order the report reads them. Never a bare
-// string: `SIGNAL.ControlFlow` cannot be mistyped into a group that silently
-// stops being scored.
-const GROUPS = SIGNAL_ORDER;
-
-const resolveWeights = (opts) => {
-	const w = (opts && opts.weights) || {};
-	const pick = (key) => w[key] ?? DEFAULT_WEIGHTS[key];
-
-	return {
-		[SIGNAL.Signature]: pick(SIGNAL.Signature),
-		[SIGNAL.Structure]: pick(SIGNAL.Structure),
-		[SIGNAL.Ast]: pick(SIGNAL.Ast),
-		[SIGNAL.ControlFlow]: pick(SIGNAL.ControlFlow),
-	};
-};
-
-const resolveThresholds = (opts) => {
-	const t = (opts && opts.thresholds) || {};
-	return {
-		[TIER.Error]: t[TIER.Error] ?? DEFAULT_THRESHOLDS[TIER.Error],
-		[TIER.Warn]: t[TIER.Warn] ?? DEFAULT_THRESHOLDS[TIER.Warn],
-	};
-};
-
-// A group is "inapplicable" (weight zeroed) when the candidate has no signal
-// for it — e.g. a body too small to have a meaningful control-flow graph.
+// This file owns NO arithmetic. The four matchers say WHAT was compared (an
+// `Observation[]`), the generic engine (`@md-code/utils/evidence/scoring`) turns
+// that list into similarity, volume, confidence and one verdict. What lives here
+// is the domain's reading of the answer: the kind of finding, the one sentence a
+// reader sees, and the pairing that decides WHICH two functions are asked at all.
 //
-// NOTE: signature is NOT zeroed for partial candidates. A part (Block node)
-// has no parameters, so its signature score is naturally ~0. Zeroing the
-// weight would renormalize the remaining signals upward by ~43% (totalW 1.0
-// → 0.7), letting structure-only matches (ast 0.2–0.5) cross the 0.6 similar
-// threshold. Keeping the weight at 0.3 means the ~0 signature score correctly
-// penalizes confidence: "I can't verify the interface matches, so I'm less
-// confident." A byte-for-byte body copy (structure 1.0, ast 1.0, cf 1.0,
-// sig 0.0) still scores 0.7 — above the 0.6 floor.
-const applicableOf = (candidate) => ({
-	[SIGNAL.Signature]: true,
-	[SIGNAL.Structure]: !!candidate.tree,
-	[SIGNAL.Ast]: !!candidate.tree && candidate.nodes >= 4,
-	[SIGNAL.ControlFlow]: !!candidate.tree && candidate.nodes >= 4,
-});
+// There are no tiers, no gates, no vetoes and no thresholds of our own: a pair is
+// a finding exactly when the engine says the score reached the configured cut.
 
-// A "duplicate" verdict on a trivial function is almost always a false
-// positive: stubs (throw-only, nodeCount ~4), client factories (~2) and tiny
-// passthroughs (~5) share coarse signature shapes and empty control-flow
-// graphs, which inflates their weighted score. Only a candidate with at least
-// a minimal real body may be promoted to the duplicate tier; trivial ones cap
-// at "similar". A one-liner ternary has ~6 nodes, and when it is a true twin
-// all four signals (including the AST veto) line up at ~1.00, so 6 is the
-// floor that keeps stubs out without capping genuine one-liner duplicates.
-const {
-	MIN_DUPLICATE_NODES,
-	SHORT_BODY_NODES,
-	SHORT_BODY_DUPLICATE_CONFIDENCE,
-	AST_VETO_THRESHOLD,
-	PART_AST_FLOOR,
-	FIND_LOOKUP_AST_VETO,
-	TEMPLATE_AST_VETO,
-	RETURN_ROLE_VETO_CONFIDENCE,
-	NO_INTERFACE_SIGNATURE,
-	NO_INTERFACE_MAX_NODES,
-	MIN_EVIDENCE_PIECES,
-} = GATE_LIMITS;
-const hasDuplicateWorthyStructure = (candidate) => (candidate.nodes || 0) >= MIN_DUPLICATE_NODES;
+import { decide as decideEvidence } from "@md-code/utils/evidence/scoring";
+import type { CategoryScore, Decision, Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
 
-// Short bodies (6-7 nodes: one-liner ternaries, tiny guards) are so coarse
-// that unrelated operations can share their whole shape — e.g.
-// `n === undefined ? undefined : \`$${n.toLocaleString()}\`` vs
-// `amount === undefined ? undefined : \`$${amount}/mo\``. For these, a
-// duplicate verdict requires near-perfect agreement across all signals; a
-// single weak signal (ast ~0.6) must keep the pair in the similar tier.
-// Bodies of 8+ nodes carry enough structure for the normal threshold.
-const shortBodyNeedsHigherBar = (candidate, confidence, thresholds) =>
-	(candidate.nodes || 0) < SHORT_BODY_NODES &&
-	confidence >= thresholds[TIER.Error] &&
-	confidence < SHORT_BODY_DUPLICATE_CONFIDENCE;
+import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS, SIZE_RATIO } from "@md-code/utils-uniqueness/config/defaults";
+import { EXCLUDED_USAGE, KIND } from "@md-code/utils-uniqueness/constants";
+import { SIGNALS, signalOf } from "@md-code/utils-uniqueness/report/errorTypes/vocabulary/labels";
+import { canSeeCanon } from "@md-code/utils-uniqueness/config/paths";
+import { matchSignals } from "@md-code/utils-uniqueness/matcher/index";
 
-// The AST signal captures actual body structure (subtree multiset + sequence
-// similarity). When a candidate has a real body (nodeCount >= 4, i.e. AST is
-// applicable) but the AST score is low, the two functions simply do not look
-// alike in their bodies — a coarse signature or control-flow match is not
-// enough to call them duplicates. This veto prevents the "signature 0.95 +
-// controlFlow 1.00 + AST 0.25 → 0.76 duplicate" false positives.
-//
-// Ground truth (real run): `teamKeyByValue` — `Object.keys(E).find(k => E[k]
-// === val)` — scored AST 0.55 against `enumKeys` — `Object.keys(e).filter(...)`:
-// same `Object.keys(...)` head, different chain, different operation. A true
-// renamed copy of a real body scores AST ~1.00 (see money/cash/parseDay), so
-// 0.6 keeps every verified true duplicate while vetoing the 0.77 FP.
-//
-// Raised to 0.75 after the subtree multiset was fixed (normalize/ast.js used to
-// count every subtree once per level, which inflated `shared` and `union` and
-// made every AST score slightly wrong). With the honest counts, the fixture
-// pairs separate cleanly: every verified true twin scores AST 1.00, while the
-// worst known false positive (`perMonth` — `` `$${amount}/mo` `` vs
-// `moneyOrNone` — `` `$${n.toLocaleString()}` ``) reaches only 0.66. The floor
-// sits between the two populations instead of on top of the FP.
-const astVetoes = (candidate, astScore) =>
-	!!candidate.tree && (candidate.nodes || 0) >= 4 && astScore < AST_VETO_THRESHOLD;
+/** One side of a pair: only the fields the funnel reads. */
+interface Entity {
+	path: string;
+	name: string;
+	line: number;
+	endLine?: number;
+	nodes?: number;
+	partial?: boolean;
+	[key: string]: unknown;
+}
 
-// A partial candidate (Block node) has no parameters, so its signature score
-// against a no-param canon (e.g. `serialId`) is 0.95 — a no-param coincidence,
-// not evidence the body is a copy. The duplicate tier is already gated by
-// astVetoes (AST >= 0.65), but the similar tier has no such gate. Without one,
-// structure-only matches (ast 0.15–0.26) cross the 0.6 confidence floor via
-// the inflated signature score. A real body copy scores AST ~1.0; unrelated
-// blocks score < 0.3. 0.5 sits safely between.
-const partAstFloorVetoes = (candidate, astScore) =>
-	candidate.partial && !!candidate.tree && (candidate.nodes || 0) >= 4 && astScore < PART_AST_FLOOR;
-
-// A single-expression body that is a `collection.find(pred)?.prop` lookup.
-// Every such one-liner shares the same pattern-level skeleton (member → find →
-// member), so the structure and control-flow signals saturate at 1.00 and carry
-// no discriminating information — only the AST signal (the actual predicate and
-// the property accessed) tells a true renamed copy from an unrelated lookup.
-// Ground truth (real run): splitGroupsValue over-matched answerOf / snomedIn /
-// findVitalId at 0.70-0.78 (struct 1.00, cf 1.00, ast 0.54-0.63). A genuine
-// copy scores ast ~1.00, so a higher AST bar vetoes the FPs while keeping real
-// twins.
-const isSingleExpressionBody = (tree) => !!tree && (tree.kind !== "block" || (tree.children || []).length === 1);
-const isFindLookupBody = (candidate) =>
-	(candidate.calls || []).includes("find") && isSingleExpressionBody(candidate.tree);
-const findLookupVetoes = (candidate, astScore) => isFindLookupBody(candidate) && astScore < FIND_LOOKUP_AST_VETO;
-
-// A single-expression body that is a template literal. After Fix 7 the
-// template's static text is part of the AST fingerprint, but the pattern-level
-// skeleton of a template one-liner is still extremely coarse: two templates
-// with the same number of interpolations share the whole pre-order kind
-// sequence (template/lit/member/lit/…), so the sequence sub-score saturates at
-// 1.00 and structure/control-flow follow. Only the subtree sub-score (the
-// member accesses and the static text) carries discriminating information.
-// Ground truth (real run): the allergies composite-key builder `keyOf`
-// (`` `${row.system}|${row.code}` ``) over-matched `formatAtTime`
-// (`` `${t.formatDay} at ${t.formatTime}` ``) at conf 0.92 — structure 1.00,
-// controlFlow 1.00, ast 0.66 — because a composite-key builder and a
-// timestamp display are different operations that share one skeleton. A
-// genuine renamed copy of a template one-liner scores ast ~1.00, so a higher
-// AST bar vetoes the FP while keeping real twins.
-const isTemplateBody = (tree) => isSingleExpressionBody(tree) && tree.kind === "template";
-const templateVetoes = (candidate, astScore) => isTemplateBody(candidate.tree) && astScore < TEMPLATE_AST_VETO;
-
-// The return role is part of the interface. A duplicate that returns a
-// different kind of thing is not a duplicate: `parseDay` (returns a `Day`)
-// scored 0.88 against `formatIsoDay` (returns a display string) in the real
-// run — same guard + try/catch skeleton, but parsing vs formatting, i.e.
-// inverse operations. When the return roles do not match, a duplicate verdict
-// requires near-perfect agreement on everything else; true renamed copies
-// always share the return role.
-const returnRoleVetoes = (signals, confidence) =>
-	signals[SIGNAL.Signature].evidence.returnRoleMatch === false && confidence < RETURN_ROLE_VETO_CONFIDENCE;
-
-// When the interfaces share nothing (parameter roles differ, return role
-// differs, names differ) and the body is small, the structure and
-// control-flow match is a coarse shape coincidence — e.g. a boolean check
-// (`status === "a" || status === "b"`) vs a unit conversion
-// (`(degC * 9) / 5 + 32`) scored 0.55 in the real run on signature 0.00.
-// Small bodies have too little structure for the body signals to carry
-// evidence on their own, so such pairs are dropped entirely (not even
-// "similar"). Larger bodies (>= 12 nodes) keep the normal thresholds: there,
-// a body that looks alike is meaningful evidence even if the interfaces
-// diverged.
-const noSharedInterface = (candidate, signals) =>
-	!candidate.partial &&
-	signals[SIGNAL.Signature].score < NO_INTERFACE_SIGNATURE &&
-	(candidate.nodes || 0) < NO_INTERFACE_MAX_NODES;
-
-const applicableWeights = (weights, applicable) =>
-	Object.fromEntries(Object.entries(weights).map(([key, w]) => [key, applicable[key] === false ? 0 : w]));
-
-// ── EVIDENCE MASS, NOT SHARE ────────────────────────────────────────────────
-//
-// A verdict needs MASS: how many independent matched pieces the pair actually
-// produced. One or two repeating matched elements can never be a duplicate — or
-// even a similar finding — however perfectly they correspond.
-//
-// The mass is read off the two groups that observe BODY ELEMENTS: structure
-// (matched constructs) and AST (matched blocks). Signature facts are interface
-// properties (`param`, `returnType`), not repeating elements, and control-flow
-// steps are the same body elements re-read in order — counting either as extra
-// pieces would triple-count one match.
-//
-// Each group keeps its own form, so a same-group repeat decays (`effectiveMass`,
-// the same run arithmetic the scores use) while different groups are independent
-// pieces. A pair whose signals report no element counts at all was not measured
-// by a real matcher; the gate then stays silent instead of vetoing on 0.
-const elementObservationsOf = (signals) => {
-	const observations: Observation[] = [];
-	let position = 0;
-	const add = (count: number, form: string) => {
-		for (let at = 0; at < count; at += 1) observations.push({ position: position++, form });
-	};
-	const structure = signals[SIGNAL.Structure].evidence || {};
-	const ast = signals[SIGNAL.Ast].evidence || {};
-	const structShared = typeof structure.structShared === "number" ? structure.structShared : null;
-	const blocks = typeof ast.blocks === "number" ? ast.blocks : null;
-	if (structShared !== null) add(structShared, SIGNAL.Structure);
-	if (blocks !== null) add(blocks, SIGNAL.Ast);
-
-	return { observations, measured: structShared !== null || blocks !== null };
-};
-
-// The gates that stop a pair from being a duplicate even when the score is high
-// enough (the second list applies to the similar tier). Both come from the enum,
-// so a gate can neither be misspelled here nor left out of the report's wording.
-const DUPLICATE_VETOES = new Set(DUPLICATE_GATES);
-
-const decide = (candidate, canon, ctx) => {
-	const o: any = ctx || {};
-	const thresholds = resolveThresholds(o);
-
-	const signals: any = {};
-	for (const key of GROUPS) {
-		const s = o.signals && o.signals[key];
-		signals[key] = { score: s ? clamp01(s.score) : 0, evidence: s && s.evidence ? s.evidence : {} };
-	}
-
-	// A group that observed NOTHING on either side (a pure-expression body has no
-	// structural kinds and no flow steps) is not counter-evidence: its weight is
-	// renormalized away, exactly like a partial candidate's inapplicable groups.
-	// Groups that DID observe and found nothing keep their weight and their 0.
-	const applicable: any = candidate.partial ? applicableOf(candidate) : {};
-	for (const key of GROUPS) {
-		if (signals[key].evidence.applicable === false) applicable[key] = false;
-	}
-	const weights: any = applicableWeights(resolveWeights(o), applicable);
-
-	// Evidence, not an average of shares: each group's confidence is built from the
-	// number of observations it made (one matching parameter can never be a certain
-	// verdict), and the groups are averaged by their weight. Averaging — not adding —
-	// because weak evidence on four groups is still weak evidence, it does not
-	// corroborate itself into certainty.
-	const totalW = GROUPS.reduce((sum, key) => sum + weights[key], 0);
-	const confidence =
-		totalW === 0 ? 0 : clamp01(GROUPS.reduce((sum, key) => sum + weights[key] * signals[key].score, 0) / totalW);
-
-	let isError = false;
-	let tier = null;
-	// WHY a pair did not become an error is as important as the score: the
-	// report prints one sentence per veto, so a reader who sees "warn, 0.86"
-	// also sees which gate held it back. Every gate that fired is named here —
-	// the names are the vocabulary of the report, not an internal detail.
-	const vetoes = [];
-	if (!hasDuplicateWorthyStructure(candidate)) vetoes.push(VETO.Small);
-	if (astVetoes(candidate, signals[SIGNAL.Ast].score)) vetoes.push(VETO.Ast);
-	if (findLookupVetoes(candidate, signals[SIGNAL.Ast].score)) vetoes.push(VETO.FindLookup);
-	if (templateVetoes(candidate, signals[SIGNAL.Ast].score)) vetoes.push(VETO.Template);
-	if (returnRoleVetoes(signals, confidence)) vetoes.push(VETO.ReturnRole);
-	if (shortBodyNeedsHigherBar(candidate, confidence, thresholds)) vetoes.push(VETO.ShortBody);
-	if (noSharedInterface(candidate, signals)) vetoes.push(VETO.NoInterface);
-	if (partAstFloorVetoes(candidate, signals[SIGNAL.Ast].score)) vetoes.push(VETO.PartAstFloor);
-	// The law: many groups agreeing on ONE element is still one element. Below the
-	// floor the pair gets NO tier at all — neither error nor warn.
-	const evidence = elementObservationsOf(signals);
-	const mass = effectiveMass(evidence.observations);
-	if (evidence.measured && !atLeast(mass, MIN_EVIDENCE_PIECES)) vetoes.push(VETO.ThinEvidence);
-	const canDuplicate = vetoes.every((v) => !DUPLICATE_VETOES.has(v));
-	// When the two thresholds are equal every finding that passes IS an error:
-	// a pair that clears the single cut is a copy, never "only a warning".
-	const equalThresholds = thresholds[TIER.Error] === thresholds[TIER.Warn];
-	if (confidence >= thresholds[TIER.Error] && (equalThresholds || canDuplicate)) {
-		isError = true;
-		tier = TIER.Error;
-	} else if (
-		!equalThresholds &&
-		confidence >= thresholds[TIER.Warn] &&
-		SIMILAR_GATES.every((gate) => !vetoes.includes(gate))
-	) {
-		tier = TIER.Warn;
-	}
-
-	// The reason string is rendered by the shared code vocabulary, so the ESLint
-	// message, the markdown report and the HTML page print the SAME words for the
-	// same number.
-	const parts = GROUPS.map((key) => `${key} ${signals[key].score.toFixed(2)}`);
-	const reason = render(CODE.Confidence, { confidence: confidence.toFixed(2), signals: parts.join(", ") });
-
-	return {
-		isError,
-		confidence,
-		tier,
-		reason,
-		signals,
-		thresholds,
-		weights,
-		vetoes,
-		// The accumulated evidence MASS the verdict was gated on (see
-		// `elementObservationsOf`), exposed for the report and the tests.
-		mass,
-	};
-};
-
-const bestOf = (matches) =>
-	[...matches].sort(
-		(a, b) => b.decision.confidence - a.decision.confidence || a.canon.name.localeCompare(b.canon.name),
-	)[0] || null;
-
-// ═══ PAIRING: WHO IS ASKED, AND WHAT THE MATCHER ANSWERED ═══════════════════
-// Which two functions are worth comparing at all, what the matcher answered, and
-// how one pair is identified twice (once in a build, once in a live buffer). The
-// matcher is INJECTED as `signalsOf` instead of imported: `matcher/index.ts`
-// imports this file for its weights and thresholds, so reaching back into it
-// from here would close a cycle.
+/** What the engine answered, plus the domain's reading of it. */
+interface Verdict extends Decision {
+	readonly signals: Readonly<Record<string, CategoryScore>>;
+	readonly weights: Readonly<Record<string, number>>;
+	readonly thresholds: Readonly<{ error: number; warn: number }>;
+	readonly kind: string;
+	readonly tier: null;
+	readonly isError: boolean;
+	readonly vetoes: readonly string[];
+	readonly reason: string;
+	/** The shared declarations this verdict was compared WITHOUT, as readable names. */
+	readonly excluded: readonly string[];
+}
 
 /** One decided application-vs-canonical pair: who was compared and what came out. */
-type Match = {
+interface Match {
 	app: Entity;
 	canon: Entity;
-	decision: { confidence: number; tier: string; reason?: string; signals?: unknown };
-	tier: string;
+	decision: Verdict;
+	tier: string | null;
 	reason?: string;
-};
-
-// `matchAppPairs` compares two app functions, so the second side is a peer, not
-// a canonical util — and the clusterers read `peer`, not `canon`.
-/** One decided application-vs-application pair: the second side is a `peer`. */
-type PeerMatch = {
-	app: Entity;
-	peer: Entity;
-	decision: { confidence: number; tier: string; reason?: string; signals?: unknown };
-	tier: string;
-	reason?: string;
-};
+}
 
 /** A pair a filter rejected, kept with the reason so the page can list it. */
-type FilterItem = {
+interface FilterItem {
 	match: Match;
 	filter: string;
 	code: string;
 	params: Record<string, unknown>;
 	reason: string;
-};
+}
 
 /** What a filter said about a match: nothing (kept) or the code and its params. */
-type Verdict = { code: string; params?: Record<string, unknown> } | undefined;
+type VerdictOfFilter = { code: string; params?: Record<string, unknown> } | undefined;
 
-/** The matcher handed to the pairing: pruned before scoring, or the four signals. */
-type SignalsOf = (a: Entity, b: Entity, config: Options) => { pruned?: boolean; signals?: unknown };
+/** The matcher handed to the pairing: pruned before scoring, or the verdict. */
+type SignalsOf = (a: Entity, b: Entity, config: CompareConfig) => { pruned?: boolean; decision?: Verdict };
+
+/** What the pairing needs from the rule's options. */
+interface CompareConfig {
+	scoring: ScoringConfig;
+	utilsFolder: readonly string[];
+}
+
+const tick = (value: number): string => value.toFixed(2);
+
+/** The per-category numbers of the sentence, in the engine's own order. */
+const categoryText = (verdict: Verdict): string =>
+	SIGNALS.map((signal) => {
+		const category = verdict.signals[signal.key];
+		const score = category !== undefined && Number.isFinite(category.score) ? category.score : 0;
+
+		return `${signal.key} ${tick(score)}`;
+	}).join(", ");
+
+/** The one sentence a finding carries, everywhere. */
+const sentenceOf = (app: Entity, canon: Entity, verdict: Verdict): string => {
+	const part = verdict.kind === KIND.DuplicatedPart ? "a block of " : "";
+	const base = `\`${app.name}\` repeats ${part}\`${canon.name}\` — score ${tick(verdict.score)} (${categoryText(verdict)})`;
+	const excluded = Array.isArray(verdict.excluded) ? verdict.excluded : [];
+
+	return excluded.length === 0 ? base : `${base}${EXCLUDED_USAGE.Sentence}${excluded.join(", ")}`;
+};
+
+/**
+ * ONE pair put to the engine. Every observation the four groups produced goes to
+ * `decide()`; the answer is the verdict, and nothing here re-reads its numbers.
+ */
+const verdictOf = (candidate: Entity, canon: Entity, config: ScoringConfig): { pruned: boolean; decision?: Verdict } => {
+	const signals = matchSignals(candidate, canon, config);
+	if (signals.pruned) return { pruned: true };
+
+	const answer = decideEvidence(config, signals.observations as Observation[]);
+	const byCategory = Object.fromEntries(answer.categories.map((category) => [category.id, category]));
+	const weights = Object.fromEntries(Object.entries(config.categories).map(([id, category]) => [id, category.weight]));
+	const verdict: Verdict = {
+		...answer,
+		signals: byCategory,
+		weights,
+		thresholds: { error: config.threshold, warn: config.threshold },
+		kind: candidate.partial === true ? KIND.DuplicatedPart : KIND.Duplicate,
+		tier: null,
+		isError: answer.match,
+		vetoes: [],
+		reason: "",
+		excluded: signals.excluded,
+	};
+
+	return { pruned: false, decision: { ...verdict, reason: sentenceOf(candidate, canon, verdict) } };
+};
 
 /** The body size the pair is judged on; an entity without a count is zero. */
 const sizeOf = (item: Entity): number => (typeof item.nodes === "number" ? item.nodes : 0);
@@ -379,9 +138,8 @@ const sameNesting = (a: string, b: string): boolean => nestedName(a, b) || neste
 
 const rangeOf = (entity: Entity): { start: number; end: number } => {
 	const line = typeof entity.line === "number" ? entity.line : 0;
-	const endLine = typeof entity.endLine === "number" ? entity.endLine : line;
 
-	return { start: line, end: endLine };
+	return { start: line, end: typeof entity.endLine === "number" ? entity.endLine : line };
 };
 
 const overlaps = (a: Entity, b: Entity): boolean => {
@@ -403,26 +161,8 @@ const appPairSizeComparable = (a: Entity, b: Entity): boolean => {
 
 const candidatePairKey = (entity: Entity): string => `${entity.path}#${entity.name}`;
 
-const decideFor = (
-	candidate: Entity,
-	canon: Entity,
-	signals: unknown,
-	config: Options,
-): { confidence: number; tier: string; reason?: string; signals?: unknown } =>
-	decide(candidate, canon, { signals, weights: config.weights, thresholds: config.thresholds }) as {
-		confidence: number;
-		tier: string;
-		reason?: string;
-		signals?: unknown;
-	};
-
 /** Every application function against every canonical util worth asking about. */
-const matchPairs = (
-	appUtils: readonly Entity[],
-	canonUtils: readonly Entity[],
-	config: Options,
-	signalsOf: SignalsOf,
-): Match[] => {
+const matchPairs = (appUtils: readonly Entity[], canonUtils: readonly Entity[], config: CompareConfig, signalsOf: SignalsOf): Match[] => {
 	const out: Match[] = [];
 	const seen = new Set<string>();
 	for (const app of appUtils) {
@@ -431,45 +171,12 @@ const matchPairs = (
 			if (!canSeeCanon(app.path, canon.path, config.utilsFolder)) continue;
 			if (!appPairSizeComparable(app, canon)) continue;
 			const signals = signalsOf(app, canon, config);
-			if (signals.pruned) continue;
-			const decision = decideFor(app, canon, signals.signals, config);
-			if (!decision.tier) continue;
+			const decision = signals.pruned ? undefined : signals.decision;
+			if (!decision || !decision.match) continue;
 			const key = [candidatePairKey(app), candidatePairKey(canon)].sort().join(" => ");
 			if (seen.has(key)) continue;
 			seen.add(key);
-			out.push({ app, canon, decision, tier: decision.tier, reason: decision.reason });
-		}
-	}
-
-	return out;
-};
-
-// Application code against application code: no canonical anchor, so the pair is
-// symmetric and the second side is a `peer`.
-/** Every application function against every other, symmetric and peer-sided. */
-const matchAppPairs = (
-	appUtils: readonly Entity[],
-	config: Options,
-	trashSet: ReadonlySet<Entity> | undefined,
-	signalsOf: SignalsOf,
-): PeerMatch[] => {
-	const out: PeerMatch[] = [];
-	const seen = new Set<string>();
-	for (let i = 0; i < appUtils.length; i += 1) {
-		for (let j = i + 1; j < appUtils.length; j += 1) {
-			const a = appUtils[i] as Entity;
-			const b = appUtils[j] as Entity;
-			if (a.path === b.path && (sameNesting(a.name, b.name) || overlaps(a, b))) continue;
-			if (trashSet && trashSet.has(a) !== trashSet.has(b)) continue;
-			if (!appPairSizeComparable(a, b)) continue;
-			const signals = signalsOf(a, b, config);
-			if (signals.pruned) continue;
-			const decision = decideFor(a, b, signals.signals, config);
-			if (!decision.tier) continue;
-			const key = [candidatePairKey(a), candidatePairKey(b)].sort().join(" => ");
-			if (seen.has(key)) continue;
-			seen.add(key);
-			out.push({ app: a, peer: b, decision: { ...decision, signals: signals.signals }, tier: decision.tier, reason: decision.reason });
+			out.push({ app, canon, decision, tier: null, reason: decision.reason });
 		}
 	}
 
@@ -480,299 +187,95 @@ const pairKey = (match: Match): string => `${match.app.path}#${match.app.name}=>
 
 // One line per pair, the best one: the same pair may be reached twice (a canon in
 // two folders) and the page must not print it twice.
-/** Keeps the best row per pair when the same pair is reached more than once. */
 const dedupPairs = (matches: readonly Match[]): Match[] => {
 	const best = new Map<string, Match>();
 	for (const match of matches) {
 		const key = pairKey(match);
 		const current = best.get(key);
-		if (!current || match.decision.confidence > current.decision.confidence) best.set(key, match);
+		if (!current || match.decision.score > current.decision.score) best.set(key, match);
 	}
 
 	return [...best.values()];
 };
 
-// A helper that really does look like ten canonicals is a "similar" x10 wall of
-// noise; the two closest are the report.
-/** Caps a warn-tier "similar" wall of canons at the closest few. */
-const capSimilarFanout = (matches: readonly Match[]): Match[] => {
-	const groups = new Map<string, Match[]>();
-	const fixed: Match[] = [];
-	for (const match of matches) {
-		if (match.decision.tier !== TIER.Warn) {
-			fixed.push(match);
-			continue;
-		}
-		const key = `${match.app.path}#${match.app.name}`;
-		groups.set(key, [...(groups.get(key) ?? []), match]);
-	}
-	for (const list of groups.values()) {
-		list.sort((a, b) => b.decision.confidence - a.decision.confidence || a.canon.name.localeCompare(b.canon.name));
-		fixed.push(...list.slice(0, SIMILAR_FANOUT_CAP));
-	}
+const bestOf = (matches: readonly Match[]): Match | null =>
+	[...matches].sort((a, b) => b.decision.score - a.decision.score || a.canon.name.localeCompare(b.canon.name))[0] ?? null;
 
-	return fixed;
-};
+/** What the explanation needs: the engine's answer, or the catalog's echo of it. */
+interface ExplainInput {
+	confidence?: number | null;
+	score?: number | null;
+	tier?: string | null;
+	kind?: string;
+	isError?: boolean;
+	vetoes?: readonly string[];
+	weights?: Readonly<Record<string, number>>;
+	thresholds?: Readonly<Record<string, number>>;
+	signals?: Readonly<Record<string, { score?: number; n?: number } | undefined>>;
+}
 
-// ---------------------------------------------------------------------------
-// Trash detection — a per-candidate decision, independent of any pairwise
-// comparison. A function "carries no value" when its body is a trivial
-// predicate (one comparison of a field against a literal, or an || chain of
-// such): extracting it to utils would move noise, not logic — the comparison
-// should be inlined at the call site.
-//
-// The decision works on the plain bodyTree (playgrounds/typescript.js), so it
-// sees literal VALUES (isRemoved vs isAnnotated differ only in the constant)
-// before any normalization renames identifiers.
-//
-// Gate (mandatory): the body is a PURE predicate tree (only
-// bin/unary/unary-post/member/index/ident/lit nodes — no calls, no assigns,
-// no branches) AND it CONTAINS a comparison. A plain field accessor
-// (`set.length`) has no comparison, so it is a normal accessor, not trash; a
-// body with a call (`trim(x) === "y"`) is not a pure predicate.
-//
-// Gate refinement: the body may only use comparison/logical operators
-// (TRASH_OPS). An instanceof / in / arithmetic one-liner does real work.
-//
-// Scoring (0–100), per the spec:
-//   +40  single expression comparing ONE field (the base is single-field;
-//        a multi-field predicate encodes a rule and never gets the base)
-//   +20  small tree (depth ≤ 4, ≤ 12 nodes)
-//   +15  no branches (no if/for/while/switch/cond)
-//   +10  no calls, no assignments, no side effects
-//   +10  predicate name (is/has/can/should) comparing a status-like field
-//        — a BONUS, not a gate: the body already proved the function is a
-//        valueless one-liner, the name only sharpens the recommendation.
-//
-// The maximum is 95 — a status guard never reaches a suspiciously round 100.
-// Thresholds: ≥ 70 → Trash; 40–69 → Suspicious; < 40 → normal.
-// ---------------------------------------------------------------------------
-
-const treeDepth = (node) => (node ? 1 + (node.children || []).reduce((m, c) => Math.max(m, treeDepth(c)), 0) : 0);
-
-const countNodes = (node) => (node ? 1 + (node.children || []).reduce((n, c) => n + countNodes(c), 0) : 0);
-
-// Walk the body collecting node kinds and the literals it compares against.
-const walkTrash = (node, acc) => {
-	if (!node) return acc;
-	acc.kinds.add(node.kind);
-	if (node.kind === "lit" && node.label && node.label !== "lit") acc.literals.push(node.label);
-	for (const c of node.children || []) walkTrash(c, acc);
-	return acc;
-};
-
-const isPurePredicateTree = (tree) => {
-	const acc = { kinds: new Set<string>(), literals: [] };
-	walkTrash(tree, acc);
-	for (const k of acc.kinds) {
-		if (!PREDICATE_KINDS.has(k)) return { pure: false, acc };
-	}
-	return { pure: true, acc };
-};
-
-const containsComparison = (node) => {
-	if (!node) return false;
-	if (node.kind === "bin" && COMPARISON_OPS.has(node.label)) return true;
-	return (node.children || []).some(containsComparison);
-};
-
-const onlyTrashOps = (node) => {
-	if (!node) return true;
-	if (node.kind === "bin" && !TRASH_OPS.has(node.label)) return false;
-	return (node.children || []).every(onlyTrashOps);
-};
-
-const comparedField = (tree) => {
-	// The field a comparison reads: the `status` in `set.status === "x"`.
-	// Only meaningful for a single comparison or an || chain of comparisons.
-	const compare = (node) => {
-		if (!node || node.kind !== "bin") return false;
-		if (!COMPARISON_OPS.has(node.label)) return false;
-		const [l, r] = node.children || [];
-		return (l && l.kind === "member") || (r && r.kind === "member");
-	};
-	if (LOGICAL_OPS.has(tree.label)) {
-		const [l, r] = tree.children || [];
-		if (!compare(l) || !compare(r)) return null;
-	} else if (!compare(tree)) {
-		return null;
-	}
-	const fields = new Set();
-	const collect = (node) => {
-		if (!node) return;
-		if (node.kind === "member") fields.add(node.label);
-		for (const c of node.children || []) collect(c);
-	};
-	collect(tree);
-	return fields.size === 1 ? [...fields][0] : null;
-};
-
-const trashScore = (candidate) => {
-	const tree = candidate && candidate.bodyTree;
-	if (!tree) return 0;
-
-	const { pure, acc } = isPurePredicateTree(tree);
-	if (!pure || !containsComparison(tree) || !onlyTrashOps(tree)) return 0;
-
-	// The base 40 is a SINGLE-FIELD comparison: `set.status === "x"` (or an
-	// || chain over the same field) is a valueless status one-liner. A body
-	// comparing several distinct fields (`kind !== X && category !== null`)
-	// is a legitimate multi-condition predicate — it encodes a rule, so the
-	// base does not apply and the score stays well under the trash threshold.
-	const field = comparedField(tree);
-
-	let score = 0;
-	if (field) score += 40; // single expression comparing one field
-
-	const depth = treeDepth(tree);
-	const nodes = countNodes(tree);
-	if (depth <= MAX_TRASH_DEPTH && nodes <= MAX_TRASH_NODES) score += 20;
-
-	if (![...acc.kinds].some((k) => BRANCH_KINDS.has(k))) score += 15;
-
-	if (
-		!acc.kinds.has("call") &&
-		!acc.kinds.has("new") &&
-		!acc.kinds.has("assign") &&
-		!acc.kinds.has("var") &&
-		!acc.kinds.has("var-decl")
-	)
-		score += 10;
-
-	// Predicate name + status-like field is a bonus, not a gate.
-	const name = String((candidate && candidate.name) || "");
-	if (field && PREDICATE_NAME_RE.test(name) && STATUS_FIELDS.has(String(field))) score += 10;
-
-	return score;
-};
-
-// The trash concept only fits NAMED functions: a valueless one-liner like
-// `isRemoved = (s) => s.status === "x"` should be inlined at the call site.
-// An anonymous body (a synthetic `owner#anon@line` name — an inline .map() /
-// .filter() callback) has nothing to inline: the matcher (trashScore) is
-// correct about the body, but the verdict does not apply, so the filter cuts
-// it out. Duplicates of anonymous bodies are a different question and are
-// handled by the matchers, not by trash.
-const isAnonymous = (candidate) => String((candidate && candidate.name) || "").includes("#anon@");
-
-const isTrash = (candidate) => !isAnonymous(candidate) && trashScore(candidate) >= TRASH_THRESHOLD;
-
-// ---------------------------------------------------------------------------
-// The READER's copy of the verdict — still the same decision-maker.
-//
-// `decide()` above produces the numbers; `explain()` turns them into something a
-// person can argue with: one row per comparison group with its score, weight,
-// share of the final number and the raw evidence behind it, then one sentence per
-// gate that fired. The HTML page and the markdown report both read THIS object,
-// and the sentences come from the shared code vocabulary — so the number and its
-// explanation can never disagree.
-//
-// There is deliberately ONE decision-maker: a second copy under `report/` drifted
-// the moment the thresholds changed.
-// ---------------------------------------------------------------------------
-
-
-const chips = (evidence) =>
-	Object.entries(evidence ?? {})
-		.filter(([, value]) => value !== undefined && value !== null)
-		.map(([key, value]) => ({ key, label: labelOfEvidence(key), value: showValue(value) }));
-
-// One explanation per pair. `decision` is what `decide()` returned; `nodes` is
-// the local function's node count when the caller has it (the small-body veto
-// quotes it).
-const explain = (decision, { nodes = null } = {}) => {
-	const totalWeight = SIGNALS.reduce((sum, s) => sum + (decision.weights?.[s.key] ?? 0), 0) || 1;
-	const rows = SIGNALS.map((signal) => {
-		const score = decision.signals?.[signal.key]?.score ?? 0;
-		const weight = decision.weights?.[signal.key] ?? 0;
-		return {
-			key: signal.key,
-			label: signal.label,
-			short: signal.short,
-			color: signal.color,
-			what: signal.what,
-			score,
-			weight,
-			// The share of the final verdict this group produced — the number
-			// that answers "what made it 0.87?".
-			contribution: (weight * score) / totalWeight,
-			applied: weight > 0,
-			evidence: chips(decision.signals?.[signal.key]?.evidence),
-		};
-	});
-
-	// The gates quote the score that failed them; the small-body gate quotes the
-	// node count when the caller knows it.
-	const gateContext = {
-		ast: decision.signals?.[SIGNAL.Ast]?.score ?? 0,
-		signature: decision.signals?.[SIGNAL.Signature]?.score ?? 0,
-		nodes,
-	};
-	const why = [];
-	for (const row of [...rows].sort((a, b) => b.contribution - a.contribution)) {
-		if (!row.applied) {
-			why.push({ tone: TONE.Off, signal: row.key, text: fill(PHRASES.signalOff, { label: row.label }) });
-			continue;
-		}
-		const template = row.score >= 0.6 ? PHRASES.signal : PHRASES.signalDisagrees;
-		why.push({
-			tone: row.score >= 0.6 ? TONE.Agree : TONE.Disagree,
-			signal: row.key,
-			text: fill(template, { label: row.label, score: num(row.score), weight: pct(row.weight), what: row.what }),
-		});
-	}
-	for (const veto of decision.vetoes ?? []) {
-		const text = gatePhrase(veto, gateContext);
-		if (!text) continue;
-		why.push({ tone: TONE.Veto, signal: SIGNAL.Ast, text });
-	}
+/** One group of the explanation: the score, its weight and the number it produced. */
+const explainRow = (verdict: ExplainInput, key: string, weight: number, total: number) => {
+	const signal = signalOf(key);
+	const category = verdict.signals?.[key];
+	const score = typeof category?.score === "number" && Number.isFinite(category.score) ? category.score : 0;
+	const n = typeof category?.n === "number" && Number.isFinite(category.n) ? category.n : undefined;
+	const evidence = [{ key, label: signal.label, value: tick(score) }];
+	if (typeof n === "number") evidence.push({ key: "observations", label: "observations", value: String(n) });
 
 	return {
-		confidence: decision.confidence ?? 0,
-		tier: decision.tier,
-		verdict: decision.isError ? KIND.Duplicate : decision.tier === TIER.Warn ? KIND.Similar : "none",
-		thresholds: decision.thresholds ?? {},
-		weights: decision.weights ?? {},
-		vetoes: decision.vetoes ?? [],
+		key,
+		label: signal.label,
+		short: signal.short,
+		color: signal.color,
+		what: signal.what,
+		score,
+		n,
+		weight,
+		contribution: total === 0 ? 0 : (weight * score) / total,
+		applied: weight > 0,
+		evidence,
+	};
+};
+
+/** The reader's copy of the verdict: one row per category and the one sentence. */
+const explain = (verdict: ExplainInput, _context?: { nodes?: number | null }) => {
+	const weights = verdict.weights ?? {};
+	const total = Object.values(weights).reduce((sum, weight) => sum + weight, 0);
+	const rows = SIGNALS.map((signal) => explainRow(verdict, signal.key, weights[signal.key] ?? 0, total));
+	const top = [...rows].sort((a, b) => b.contribution - a.contribution)[0];
+	const score = typeof verdict.score === "number" ? verdict.score : (verdict.confidence ?? 0);
+
+	return {
+		confidence: verdict.confidence ?? 0,
+		score,
+		tier: verdict.tier ?? null,
+		verdict: verdict.isError ? (verdict.kind ?? KIND.Duplicate) : "none",
+		thresholds: verdict.thresholds ?? {},
+		weights,
+		vetoes: verdict.vetoes ?? [],
 		signals: rows,
-		why,
-		// The one-line version, for a badge or a table cell: the number and the
-		// group that produced most of it.
-		headline: (() => {
-			const top = [...rows].sort((a, b) => b.contribution - a.contribution)[0];
-			return fill(PHRASES.headline, {
-				confidence: num(decision.confidence),
-				top: top ? top.label : "—",
-				share: pct(top ? top.contribution : 0),
-			});
-		})(),
+		why: rows.map((row) => ({ tone: row.applied ? "agree" : "off", signal: row.key, text: `${row.label} ${tick(row.score)}` })),
+		headline: `score ${tick(score)} — ${top ? top.label : "—"}`,
 	};
 };
 
 export {
-	explain,
-	decide,
-	bestOf,
-	applicableOf,
-	resolveWeights,
-	resolveThresholds,
-	clamp01,
-	GROUPS,
-	DEFAULT_WEIGHTS,
 	DEFAULT_THRESHOLDS,
-	trashScore,
-	isTrash,
-	isAnonymous,
-	TRASH_THRESHOLD,
-	SUSPICIOUS_THRESHOLD,
+	DEFAULT_WEIGHTS,
 	appPairSizeComparable,
-	capSimilarFanout,
+	bestOf,
 	dedupPairs,
-	matchAppPairs,
+	explain,
 	matchPairs,
+	sentenceOf,
 	sizeOf,
+	verdictOf,
+	type CompareConfig,
+	type Entity,
 	type FilterItem,
 	type Match,
-	type PeerMatch,
+	type SignalsOf,
 	type Verdict,
+	type VerdictOfFilter,
 };

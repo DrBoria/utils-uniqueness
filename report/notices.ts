@@ -47,9 +47,11 @@ const indexBuildFailed = (reason?: string | null): string =>
 const indexMisconfigured = (problem: string, tool: string): string =>
 	`${tool}: the index is not usable — ${problem}; this file is not checked until it is rebuilt`;
 
-const indexScope = (files: number, toParse: number): string => `index: ${files} file(s) in scope, ${toParse} to parse`;
-
-const indexSummary = (summary: string): string => `index: ${summary}`;
+// A canon folder that names no file at all: the compare would filter the corpus to
+// nothing and the run would read as a clean workspace. ESLint decides what a
+// folder holds, so the sentence names the config that answered "nothing".
+const canonNamesNoFile = (folders: readonly string[], option: string): string =>
+	`${option} names no file ESLint would lint: ${folders.join(", ")} — the ESLint config that applies to it lists nothing; fix that config or the folder`;
 
 const peekNotices = () => [...NOTICES];
 
@@ -58,11 +60,10 @@ const resetNotices = () => {
 };
 
 export {
+	canonNamesNoFile,
 	indexBuildFailed,
 	indexBuilding,
 	indexMisconfigured,
-	indexScope,
-	indexSummary,
 	notice,
 	noticed,
 	peekNotices,

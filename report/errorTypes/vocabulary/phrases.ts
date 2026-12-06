@@ -13,8 +13,8 @@ const fill = (template, vars) =>
 
 const PHRASES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
-	duplicate: "{left} repeats the canonical {right} — {confidence} confidence that this is the same logic.",
-	partDuplicate: "This block inside {left} repeats {right} — {confidence}.",
+	duplicate: "{left} repeats {right} — score {score} ({signals}).",
+	partDuplicate: "{left} repeats a block of {right} — score {score} ({signals}).",
 	missing:
 		"{count} utils all matched {right}. They are close to one another but none is a clean copy — a shared {name} is missing.",
 	cluster:
@@ -22,9 +22,9 @@ const PHRASES = {
 	trash: "{name} carries no value of its own: {why} Inline it at the call site.",
 
 	// ── Why it matched ──────────────────────────────────────────────────────
-	headline: "{confidence} confidence — {top} contributes {share} of it.",
-	signal: "{label} agrees at {score} ({weight} of the verdict) — it compares {what}.",
-	signalDisagrees: "{label} agrees only at {score} ({weight} of the verdict) — it compares {what}.",
+		headline: "score {confidence} — {top} contributes {share} of it.",
+	signal: "{label} agrees at {score} · weight {weight} — it compares {what}.",
+	signalDisagrees: "{label} agrees only at {score} · weight {weight} — it compares {what}.",
 	signalOff: "{label} is not applicable to this pair, its weight was dropped.",
 
 	// ── Why it did NOT become a duplicate ───────────────────────────────────
@@ -34,18 +34,19 @@ const PHRASES = {
 	vetoSmall: "The body is too small ({nodes} nodes) to be called a duplicate on shape alone.",
 	vetoInterface:
 		"The interfaces share nothing (signature {score}) and the body is small — a shape coincidence, not a copy.",
-	vetoFloor: "Confidence {confidence} is under the {threshold} floor for the tier.",
+vetoFloor: "Score {confidence} is under the {threshold} floor for the tier.",
 
 	// ── The number itself ───────────────────────────────────────────────────
-	// ONE sentence for "why this confidence", used by the ESLint message, the
-	// terminal report and the page. It is the reason string the decision carries.
-	confidence: "confidence {confidence} ({signals})",
+// ONE sentence for "why this score", used by the ESLint message, the
+		// terminal report and the page. It is the reason string the decision carries.
+		confidence: "score {confidence} ({signals})",
 
 	// ── Why a pair was dismissed (the filters) ──────────────────────────────
 	filterComposition: "{local} calls {other} — composition, not a duplicate",
 	filterCompositionReverse: "{other} calls {local} — composition, not a duplicate",
 	filterTrivialBody: "{name} is a trivial body ({nodes} nodes) — not a meaningful duplicate",
-	filteredOut: "{left} and {right} were compared — {confidence}.",
+	filterAnonymous: "{name} is an anonymous callback body — it cannot be reused as a util",
+	filteredOut: "{left} and {right} were compared — score {score} ({signals}).",
 
 	libHint: " Consider using {list} instead of a local implementation.",
 

@@ -1,29 +1,5 @@
-// The report's tabs, declared ONCE.
-//
-// The frame renders the labels and the router says which one is open, so the
-// order and the label of a screen cannot drift between the two.
+// The page's screens live in `data/tabs`, beside the payload: the browser's
+// router and the page's own `meta.tabs` read the same declaration, so a tab can
+// never exist on one side and not the other.
 
-/** One top-level entry of the report. `nav: false` screens are deep links only. */
-export interface Route {
-	key: string;
-	label: string;
-	nav?: boolean;
-}
-
-export const ROUTES: readonly Route[] = [
-	{ key: "summary", label: "Summary" },
-	{ key: "folders", label: "By folder" },
-	// The four sections of the catalog, in the order a reader walks them: what the
-	// rule printed, the groups it measured, the parts it could suggest, and the
-	// pairs it measured and then removed.
-	{ key: "duplicates", label: "Duplicates" },
-	{ key: "groups", label: "Group of duplicates" },
-	{ key: "partials", label: "Partials" },
-	{ key: "filtered", label: "Filtered" },
-	{ key: "pair", label: "Pair", nav: false },
-];
-
-/** The tab strip's entries, in declaration order. */
-export const NAV: readonly { key: string; label: string }[] = ROUTES.filter((route) => route.nav !== false).map(
-	({ key, label }) => ({ key, label }),
-);
+export { NAV, ROUTES, type ReportTab as Route } from "@md-code/utils-uniqueness/report/user-report/data/tabs";

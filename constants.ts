@@ -54,43 +54,163 @@ const TIER = Object.freeze({
 	Warn: "warn",
 });
 
-// The config dictionary: what each `thresholds` key means. Unknown or old keys
-// are rejected against THIS table, so a typo gets the full list of what is
-// accepted instead of a guess.
-const THRESHOLD_KEY_MEANINGS = Object.freeze({
-	[TIER.Error]: "minimum confidence for an ERROR finding — a copy that must be fixed (severity 2)",
-	[TIER.Warn]: "minimum confidence for a WARN finding — a similarity worth reviewing (severity 1)",
-});
+// ═══ 2b. The evidence vocabulary ════════════════════════════════════════════
+// A verdict is produced ONLY by the generic scoring engine: four categories,
+// each holding rules, every rule naming one comparison. The ids live here (the
+// engine itself carries no domain vocabulary); the numbers live in
+// `config/defaults.ts`.
 
-// ═══ 3. Gates that stop a duplicate ═════════════════════════════════════════
-const VETO = Object.freeze({
-	Small: "small",
+const CATEGORY = Object.freeze({
+	Signature: "signature",
+	Structure: "structure",
 	Ast: "ast",
-	FindLookup: "findLookup",
-	Template: "template",
-	ReturnRole: "returnRole",
-	ShortBody: "shortBody",
-	NoInterface: "noInterface",
-	PartAstFloor: "partAstFloor",
-	// The pair matched, but with too FEW pieces to call it a verdict: one or two
-	// repeating matched elements can never make a duplicate (or even a warn-tier
-	// finding) — evidence needs MASS, not share.
-	ThinEvidence: "thinEvidence",
+	ControlFlow: "controlFlow",
 });
 
-// The gates that apply to the DUPLICATE tier only; the last three apply to the
-// warn tier and are listed separately so the decision reads as two rules
-// instead of one list with a comment.
-const DUPLICATE_GATES = Object.freeze([
-	VETO.Small,
-	VETO.Ast,
-	VETO.FindLookup,
-	VETO.Template,
-	VETO.ReturnRole,
-	VETO.ShortBody,
-	VETO.ThinEvidence,
-]);
-const SIMILAR_GATES = Object.freeze([VETO.NoInterface, VETO.PartAstFloor, VETO.ThinEvidence]);
+/** What one comparison ended as, in the engine's own words. */
+const EVIDENCE_STATE = Object.freeze({
+	Match: "match",
+	Mismatch: "mismatch",
+	Partial: "partial",
+	Unavailable: "unavailable",
+	NotApplicable: "notApplicable",
+});
+
+const RULE = Object.freeze({
+	// signature: the interface of the function
+	ParamType: "signature.paramType",
+	ReturnType: "signature.returnType",
+	ReturnValue: "signature.returnValue",
+	DeclaredName: "signature.declaredName",
+	NameWord: "signature.nameWord",
+	// structure: how many constructs of each kind the body holds
+	IfStatement: "structure.ifStatement",
+	SwitchStatement: "structure.switchStatement",
+	ForStatement: "structure.forStatement",
+	ForOfStatement: "structure.forOfStatement",
+	WhileStatement: "structure.whileStatement",
+	DoWhileStatement: "structure.doWhileStatement",
+	FunctionCall: "structure.functionCall",
+	NewExpression: "structure.newExpression",
+	VariableDeclaration: "structure.variableDeclaration",
+	TryStatement: "structure.tryStatement",
+	ThrowStatement: "structure.throwStatement",
+	ReturnStatement: "structure.returnStatement",
+	ConditionalExpression: "structure.conditionalExpression",
+	TemplateLiteral: "structure.templateLiteral",
+	BinaryExpression: "structure.binaryExpression",
+	MemberAccess: "structure.memberAccess",
+	ElementAccess: "structure.elementAccess",
+	PropertyAssignment: "structure.propertyAssignment",
+	ObjectLiteral: "structure.objectLiteral",
+	ArrayLiteral: "structure.arrayLiteral",
+	Assignment: "structure.assignment",
+	// ast: the named leaves inside the body
+	CallTargetName: "ast.callTargetName",
+	LiteralValue: "ast.literalValue",
+	Operator: "ast.operator",
+	ObjectKey: "ast.objectKey",
+	MemberProperty: "ast.memberProperty",
+	JsxTagName: "ast.jsxTagName",
+	JsxAttributeName: "ast.jsxAttributeName",
+	TemplateStaticText: "ast.templateStaticText",
+	IdentifierShape: "ast.identifierShape",
+	// controlFlow: the ordered steps of the body
+	StepKind: "controlFlow.stepKind",
+	VarKeyword: "controlFlow.varKeyword",
+});
+
+/** The rules of each category, in the order the report reads them. */
+const CATEGORY_RULES = Object.freeze({
+	[CATEGORY.Signature]: Object.freeze([
+		RULE.ParamType,
+		RULE.ReturnType,
+		RULE.ReturnValue,
+		RULE.DeclaredName,
+		RULE.NameWord,
+	]),
+	[CATEGORY.Structure]: Object.freeze([
+		RULE.IfStatement,
+		RULE.SwitchStatement,
+		RULE.ForStatement,
+		RULE.ForOfStatement,
+		RULE.WhileStatement,
+		RULE.DoWhileStatement,
+		RULE.FunctionCall,
+		RULE.NewExpression,
+		RULE.VariableDeclaration,
+		RULE.TryStatement,
+		RULE.ThrowStatement,
+		RULE.ReturnStatement,
+		RULE.ConditionalExpression,
+		RULE.TemplateLiteral,
+		RULE.BinaryExpression,
+		RULE.MemberAccess,
+		RULE.ElementAccess,
+		RULE.PropertyAssignment,
+		RULE.ObjectLiteral,
+		RULE.ArrayLiteral,
+		RULE.Assignment,
+	]),
+	[CATEGORY.Ast]: Object.freeze([
+		RULE.CallTargetName,
+		RULE.LiteralValue,
+		RULE.Operator,
+		RULE.ObjectKey,
+		RULE.MemberProperty,
+		RULE.JsxTagName,
+		RULE.JsxAttributeName,
+		RULE.TemplateStaticText,
+		RULE.IdentifierShape,
+	]),
+	[CATEGORY.ControlFlow]: Object.freeze([RULE.StepKind, RULE.VarKeyword]),
+});
+
+/** The engine's vocabulary: which categories exist and which rules each holds. */
+const VOCABULARY = Object.freeze({
+	categories: Object.freeze(Object.values(CATEGORY)),
+	rules: CATEGORY_RULES,
+});
+
+/** The tree kind of a construct → the structure rule that counts it. */
+const STRUCTURE_RULE_OF = Object.freeze({
+	if: RULE.IfStatement,
+	switch: RULE.SwitchStatement,
+	for: RULE.ForStatement,
+	"for-of": RULE.ForOfStatement,
+	while: RULE.WhileStatement,
+	"do-while": RULE.DoWhileStatement,
+	call: RULE.FunctionCall,
+	new: RULE.NewExpression,
+	var: RULE.VariableDeclaration,
+	"var-destr": RULE.VariableDeclaration,
+	try: RULE.TryStatement,
+	throw: RULE.ThrowStatement,
+	return: RULE.ReturnStatement,
+	cond: RULE.ConditionalExpression,
+	template: RULE.TemplateLiteral,
+	bin: RULE.BinaryExpression,
+	member: RULE.MemberAccess,
+	index: RULE.ElementAccess,
+	prop: RULE.PropertyAssignment,
+	object: RULE.ObjectLiteral,
+	array: RULE.ArrayLiteral,
+	assign: RULE.Assignment,
+});
+
+/** The leaf kind of the body → the ast rule that names it. */
+const AST_RULE_OF = Object.freeze({
+	call: RULE.CallTargetName,
+	new: RULE.CallTargetName,
+	bin: RULE.Operator,
+	unary: RULE.Operator,
+	"unary-post": RULE.Operator,
+	prop: RULE.ObjectKey,
+	member: RULE.MemberProperty,
+	jsx: RULE.JsxTagName,
+	"jsx-attr": RULE.JsxAttributeName,
+	ident: RULE.IdentifierShape,
+});
 
 // ═══ 4. Weights, thresholds, gate limits ════════════════════════════════════
 // The four groups are weighted and averaged; the result is tiered against the
@@ -101,28 +221,12 @@ const SIMILAR_GATES = Object.freeze([VETO.NoInterface, VETO.PartAstFloor, VETO.T
 // be overridden from the ESLint config: `limits: { CONTRA_MULTIPLIER: 2 }`. The
 // matchers read them from the options they are handed; these are the defaults.
 // ═══ 5. Trash detection ══════════════════════════════════════════════════════
-// A valueless one-liner (a status compared to a literal) should be inlined, not
-// extracted. The score is 0-95; these are the two cuts.
-// A predicate name (is/has/can/should) over a status-like field is a bonus, not a
-// gate — but both lists are vocabulary, so they live here.
-const PREDICATE_NAME_RE = /^(is|has|can|should)[A-Z]/;
-const STATUS_FIELDS = Object.freeze(new Set(["status", "state", "type", "kind"]));
+// RETIRED. A valueless one-liner is no longer a finding of this tool: the verdict
+// is produced by the scoring engine only, and "inline this" is not a comparison.
 
 // ═══ 5b. AST kind vocabulary ═════════════════════════════════════════════════
-// Which tree kinds mean "a branch" (trash scoring, control flow) and which may
-// appear in a pure predicate body (trash gate). Spelled once: a missing kind
-// silently disabled a check.
+// Which tree kinds mean "a branch" (the control-flow reading of a body).
 const BRANCH_KINDS = Object.freeze(new Set(["if", "for", "for-of", "while", "do-while", "switch", "cond"]));
-const PREDICATE_KINDS = Object.freeze(new Set(["bin", "unary", "unary-post", "member", "index", "ident", "lit"]));
-
-// The operators a valueless one-liner may use. Anything else (instanceof, in,
-// arithmetic) means the "one-liner" does real work.
-// Operator labels are the OPERATOR TEXT (`===`, `||`) — the parser's opOf emits
-// token.getText(), not the syntax-kind name. The old `EqualsEqualsEqualsToken`
-// spellings never matched a real tree, so every status guard scored 0 on trash.
-const COMPARISON_OPS = Object.freeze(new Set(["===", "!==", "==", "!="]));
-const LOGICAL_OPS = Object.freeze(new Set(["||", "&&"]));
-const TRASH_OPS = Object.freeze(new Set([...COMPARISON_OPS, ...LOGICAL_OPS]));
 
 // ═══ 5c. The complete node-kind language ════════════════════════════════════
 // Every kind the plain-tree builder (playgrounds/typescript.js) can emit,
@@ -302,90 +406,35 @@ const DECLARING_KINDS = Object.freeze(new Set(["var-decl", "prop", "type-prop", 
 // `v`, so `a + b` and `x + y` have the same shape; the label survives only in
 // the name sites.
 //
-// `member` belongs here for the same reason: `params.pattern` and `params.query`
-// are the same ACCESS with a renamed property — that is a rename, and the group
-// that compares NAMES is signature, not the tree. Keeping the property name in the
-// shape made two identical statements 33% apart.
-const RENAMED_KINDS = Object.freeze(new Set(["ident", "var-decl", "member"]));
+// `member` is NOT here: a property name (`params.pattern` vs `params.query`) is
+// logic, not a rename — the ast group compares it by name.
+const RENAMED_KINDS = Object.freeze(new Set(["ident", "var-decl", "assign"]));
 
-// Kinds that commonly REWRITE into each other in a restructured copy: a template
-// literal becomes string concatenation, an early `if` becomes a `cond`, a `for-of`
-// becomes a `for`, an `await` becomes a `.then` call, a `var-destr` becomes two
-// `var`s, a `try`/`catch` becomes `.catch`. This is VOCABULARY — which construct
-// spells which — not a weight or a threshold. The matchers use it to tell a
-// REWRITE surplus (one side wrote the partner kind instead) from FOREIGN vocabulary
-// (a construct the other side has no equivalent for at all), so a restructured
-// twin is not refuted by the constructs its writer chose differently.
-//
-// A group may be a PAIR or a TRIPLE+: every kind listed together is a mechanism
-// rewrite of every other. MINIMAL groups, and NO group may be a subset of another
-// — a subset would say nothing the larger group does not already say, and two
-// overlapping copies of "the same mechanism" is how vocabularies drift apart.
-//
-// `call` appears in several groups (iteration, async, construction) on purpose:
-// these are MECHANISM FAMILIES, not a partition — a `call` can be a rewritten
-// loop, a `.then`, OR a `new`, and each is a different rewrite of a different
-// construct. What no group does is claim `call` ↔ `bin`: a call site is too
-// generic to prove a string-assembly construct was rewritten.
-//
-// The last group is the INDEXED-ITERATION family: an index-based loop walks its
-// collection through `bin`/`index`/`member` (`item[i]`, `.length`, `i - 1`), the
-// same iteration mechanism spelled element by element. Linking it here as DATA —
-// rather than a hand-written Set in the structure matcher — is what lets a
-// surplus of those expressions against a body that ITERATES read as a rewrite
-// while the same surplus against a body that does not iterate stays FOREIGN.
-const INTERCHANGEABLE_KINDS = Object.freeze([
-	Object.freeze(["template", "bin"]),
-	Object.freeze(["cond", "if", "try"]),
-	Object.freeze(["for", "for-of", "while", "do-while", "call"]),
-	Object.freeze(["var", "var-destr", "assign"]),
-	Object.freeze(["await", "call"]),
-	Object.freeze(["return", "throw"]),
+// Kinds that REWRITE into each other in a restructured copy: an early `if` becomes
+// a `cond`, a `for-of` becomes a `for`, a `new` becomes a `call`, a `throw` becomes
+// a `return`. This is VOCABULARY (which construct spells which), not a weight: the
+// control-flow group asks it for the steps it may pair, and the tree alignment for
+// the blocks it may pair. `var` keywords are compared by their own rule.
+const REWRITE_PAIRS = Object.freeze([
+	Object.freeze(["if", "cond"]),
+	Object.freeze(["for", "for-of"]),
 	Object.freeze(["call", "new"]),
-	// The accumulator RECORD (`object`/`prop`, a reduce's `{ sum, mass }` accessed
-	// field by field) is the iteration's state spelled as a value — the same mechanism
-	// as the index expressions, linked here as DATA.
-	Object.freeze(["bin", "index", "member", "for", "for-of", "while", "do-while", "object", "prop"]),
+	Object.freeze(["return", "throw"]),
 ]);
 
-// ── THE READERS OF THE TABLE ───────────────────────────────────────────────
-//
-// The vocabulary owns how it is read: a matcher asks the table, it never keeps a
-// private copy of "which kinds are the same".
+// The table above is ASKED, never scanned (one lookup per pair, in the innermost
+// cell of every alignment).
+const REWRITE_TABLE = createPairTable(REWRITE_PAIRS);
 
-// The table above is ASKED, never scanned: `isInterchangeable` sits in the
-// innermost cell of every control-flow alignment, and a linear scan of eight
-// groups there cost 12% of a whole-repo run. The same answers, one lookup each
-// (`@md-code/utils/algos` builds the family map from these very groups, so the
-// vocabulary above stays the only source of truth).
-const MECHANISM_FAMILIES = createPairTable(INTERCHANGEABLE_KINDS);
-
-/** True when some group lists BOTH kinds: one is a mechanism rewrite of the other. */
-const isInterchangeable = (a, b) => MECHANISM_FAMILIES.same(a, b);
-
-/** Every kind that is a mechanism rewrite of `kind` (across every group), excluding itself. */
-const partnersOf = (kind) => new Set(MECHANISM_FAMILIES.partners(kind));
-
-/** The whole mechanism family of `kind`: the kind itself and every partner it rewrites to. */
-const kindsOfFamily = (kind) => new Set(MECHANISM_FAMILIES.family(kind));
+/** True when the two kinds are a mechanism rewrite of one another. */
+const isInterchangeable = (a, b) => REWRITE_TABLE.same(a, b);
 
 /**
  * The kind a flow STEP is about, without its declaration keyword: the flow key
- * spells a declaration `var:const` / `var:let` / `var:var` (they are different
- * facts for control flow), but the interchangeability table speaks of `var`.
+ * spells a declaration `var:const` / `var:let` / `var:var` (their keywords are a
+ * fact of their own), but the rewrite table speaks of `var`.
  */
 const baseKind = (kind) => (String(kind).startsWith("var:") ? "var" : String(kind));
-
-// What a body can DO to the outside world. `kinds` are the tree kinds that carry
-// the effect, `what` is the sentence a report prints — the wording lives here,
-// not in the module that detects it.
-const SIDE_EFFECTS = Object.freeze([
-	{ key: "calls", what: "invokes something (call / new)", kinds: ["call", "new"] },
-	{ key: "assigns", what: "writes to a target", kinds: ["assign"] },
-	{ key: "throw", what: "throws", kinds: ["throw"] },
-	{ key: "await", what: "crosses an async boundary", kinds: ["await"] },
-	{ key: "yield", what: "yields", kinds: ["yield"] },
-]);
 
 // Above this many nodes a body's shape is not a coincidence, whatever kinds it
 // contains — the second reason `structure()` says "present".
@@ -394,37 +443,56 @@ const SIDE_EFFECTS = Object.freeze([
 // ═══ 7. Scan defaults ════════════════════════════════════════════════════════
 // ═══ 7b. Rule identity and config file names ════════════════════════════════
 // The tool's name IS the rule name and the artifacts are named after it: a reader
-// who sees `utils.sqlite` must be able to find the rule that wrote it.
+// who sees the index must be able to find the rule that wrote it. The index
+// FOLDER and FILE NAME are options (`indexPath` / `indexFile` in
+// `config/defaults.ts`), never literals.
 const TOOL = "utils-uniqueness";
 const PLUGIN = "md-code-utils";
 const RULE_ID = `${PLUGIN}/${TOOL}`;
-const INDEX_FILE = "utils.sqlite";
-const CATALOG_FILE = "utils-catalog.json";
 
-// Where the index lives: a cache folder inside the linted project.
-const INDEX_DIR = `node_modules/.cache/md-code/${TOOL}`;
+// The report bundle: its FILE NAME is an option (`bundleFile`); the folders
+// around it are this package's own layout, so they are spelled here once and
+// joined in `report/user-report/build/bundle.ts`.
+const BUNDLE_LAYOUT = Object.freeze({
+	dist: "dist",
+	report: "report",
+	userReport: "user-report",
+	build: "build",
+	source: "src",
+});
 
-// Where the catalog and the page go: one folder at the project root.
-const REPORTS_DIR = "reports";
+/** The script that compiles that bundle: the sentence a missing bundle prints names it. */
+const BUNDLE_BUILD_SCRIPT = "scripts/build-report-bundle.mjs";
+
+/** The shape of what the index stores. Bump it whenever a stored record gains or loses a field. */
+const RECORD_VERSION = 4;
+
+/** Which `:`-separated field of a stored fingerprint names the record version:
+ *  `fingerprintOf` writes `<version>:<record>:<digest>`, so an index can be asked
+ *  whether its facts were written under the record shape this build parses. */
+const RECORD_VERSION_FIELD = 1;
+
+/** The record version a stored fingerprint names, or null when it names none (an
+ *  index written before the fingerprint carried one). Anything but the current
+ *  `RECORD_VERSION` means every stored fact came from another record shape. */
+const recordVersionOf = (fingerprint: string | null): string | null => {
+	const field = fingerprint === null ? undefined : fingerprint.split(":")[RECORD_VERSION_FIELD];
+
+	return typeof field === "string" && field.length > 0 ? field : null;
+};
+
 // The width of every hash this tool writes into the index; the width is the
 // tool's storage decision and is handed to `@md-code/utils/hash` and
 // `@md-code/utils/hash/node` as an argument.
 const HASH_CHARS = 16;
 
+// The suffixes of this package's OWN build output: the code hash that guards the
+// index reads only these out of `dist/`.
+const DIST_EXTENSIONS: readonly string[] = Object.freeze([".js", ".json"]);
+
 // The entry script this package treats as "the CLI" (a rule may block its own
-// thread only there), the probe file the ignore question is asked about, and the
-// `files` pattern that matches every path — the floor that turns "no config"
-// into "an ignore pattern matched". All three are read by `corpus.ts`.
+// thread only there). Read by `index/workflow.ts` and `rule.ts`.
 const ESLINT_SCRIPT = "eslint.js";
-const PROBE_FILE = "probe.ts";
-const ANY_PATH = "**";
-
-// The folders ESLint itself never lints — the scope walk skips them by name,
-// before any config call — and the file suffix list that keeps every file the
-// walk meets (an empty suffix matches every name). Read by `corpus.ts`.
-const SCOPE_SKIP_DIRS: readonly string[] = Object.freeze(["node_modules", ".git"]);
-const SCOPE_FILE_SUFFIXES: readonly string[] = Object.freeze([""]);
-
 
 // ═══ 7c. Index states ═══════════════════════════════════════════════════════
 // The index is a cache with a lifecycle, and every reader (the rule, the wait
@@ -465,13 +533,22 @@ const PHASE = Object.freeze({
 // ═══ 8. Library registry budgets ═════════════════════════════════════════════
 // `proposeFromLib` parses installed .d.ts files; these keep a lint under a second.
 // ═══ 9a. Findings: kinds ═════════════════════════════════════════════════════
+// A KIND is the geometry of a finding. There are exactly three:
+//   duplicate          — two whole functions are the same function;
+//   duplicatedPart     — a block inside a body repeats a canonical body;
+//   groupOfDuplicates  — one duplicate match shared by three or more owners (a
+//                        grouping of `duplicate` findings, not a fourth message).
 const KIND = Object.freeze({
 	Duplicate: "duplicate",
-	// Legacy ALIAS only: the report's `explain()` display string still reads this
-	// key, and it must never be a third kind. It is the same `duplicate` kind; the
-	// list below de-duplicates the values, so no chip or count is ever doubled.
+	// Legacy alias: it IS the same `duplicate` kind. The report layer still reads
+	// the name, and `KIND_LIST` de-duplicates the values, so no count doubles.
 	Similar: "duplicate",
-	Part: "part",
+	DuplicatedPart: "duplicatedPart",
+	// Legacy alias of `duplicatedPart`, read by the report layer.
+	Part: "duplicatedPart",
+	GroupOfDuplicates: "groupOfDuplicates",
+	// Display-only words of the report layer (a recommendations panel): no code in
+	// the verdict pipeline produces them any more.
 	Missing: "missing",
 	Cluster: "cluster",
 	Trash: "trash",
@@ -480,6 +557,75 @@ const KIND = Object.freeze({
 
 // The kinds in reading order — a report that lists them never invents an order.
 const KIND_LIST = Object.freeze([...new Set(Object.values(KIND))]);
+
+// The words that tell a part finding from a whole-function one in a stored
+// sentence: the store keeps no kind column, so the sentence carries it.
+const PART_MARKER = "repeats a block of";
+
+// ═══ 8b. Shared usage ═══════════════════════════════════════════════════════
+// A call target or a JSX tag whose declaration BOTH bodies only USE is not a copy
+// of anything. When a verdict was compared without such declarations, the one
+// sentence and the page say so with the SAME words.
+const EXCLUDED_USAGE = Object.freeze({
+	/** The tail a verdict sentence carries after its category scores. */
+	Sentence: " — compared without shared usage: ",
+	/** The page line, before the declaration names. */
+	Page: "Compared without shared usage: ",
+});
+
+// ═══ 8c. Well-known global owners ════════════════════════════════════════════
+// The globals whose static method is recognised BY SYNTAX: `Object.keys(…)` names
+// `Object.prototype`'s neighbour without a type checker. Only the receiver word
+// of the identity depends on this list — an unknown receiver still classifies,
+// it just does so by the member name alone (see `entities/tree/usage-resolve.ts`).
+const GLOBAL_OWNERS = Object.freeze(
+	new Set([
+		"AggregateError",
+		"Array",
+		"ArrayBuffer",
+		"Atomics",
+		"BigInt",
+		"BigInt64Array",
+		"BigUint64Array",
+		"Boolean",
+		"DataView",
+		"Date",
+		"Error",
+		"EvalError",
+		"Float32Array",
+		"Float64Array",
+		"Int8Array",
+		"Int16Array",
+		"Int32Array",
+		"Intl",
+		"JSON",
+		"Map",
+		"Math",
+		"Number",
+		"Object",
+		"Promise",
+		"Proxy",
+		"RangeError",
+		"ReferenceError",
+		"Reflect",
+		"RegExp",
+		"Set",
+		"SharedArrayBuffer",
+		"String",
+		"Symbol",
+		"SyntaxError",
+		"TypeError",
+		"Uint8Array",
+		"Uint8ClampedArray",
+		"Uint16Array",
+		"Uint32Array",
+		"URIError",
+		"WeakMap",
+		"WeakRef",
+		"WeakSet",
+		"globalThis",
+	]),
+);
 
 // ═══ 9a2. Severity of each finding KIND ═════════════════════════════════════
 // A KIND says WHAT the finding is (a copy, a missing util, a trash one-liner);
@@ -513,6 +659,7 @@ const CODE = Object.freeze({
 	Composition: "composition",
 	CompositionReverse: "compositionReverse",
 	TrivialBody: "trivialBody",
+	AnonymousBody: "anonymousBody",
 
 	// Messages that are not about a finding: the run's own words.
 	OptionValue: "optionValue",
@@ -598,49 +745,8 @@ const LITERAL_WORDS = Object.freeze(["true", "false", "null", "undefined"]);
 // which is always followed by a type.
 const OPERATOR_CALL_WORDS = Object.freeze(["new", "typeof", "in", "of", "delete", "void", "await", "yield"]);
 const OPERATOR_WORDS = Object.freeze([...OPERATOR_CALL_WORDS, "instanceof"]);
-const MODIFIER_WORDS = Object.freeze([
-	"static",
-	"public",
-	"private",
-	"protected",
-	"abstract",
-	"declare",
-	"namespace",
-	"get",
-	"set",
-]);
-const BUILTIN_WORDS = Object.freeze(["this", ...BUILTIN_CALL_WORDS]);
-const TYPE_WORDS = Object.freeze([
-	"any",
-	"boolean",
-	"number",
-	"string",
-	"unknown",
-	"never",
-	"object",
-	"symbol",
-	"bigint",
-	"keyof",
-	"unique",
-	"readonly",
-]);
 
 const BLOCK_WORDS = Object.freeze([...BRANCH_CALL_WORDS, ...CLAUSE_WORDS]);
-
-// Every reserved word of the language, built from the groups above.
-const KEYWORDS = Object.freeze(
-	new Set([
-		...BLOCK_WORDS,
-		...DEFAULT_CLAUSE,
-		...DECLARATION_WORDS,
-		...MODULE_WORDS,
-		...LITERAL_WORDS,
-		...OPERATOR_WORDS,
-		...MODIFIER_WORDS,
-		...BUILTIN_WORDS,
-		...TYPE_WORDS,
-	]),
-);
 
 // The words a reader sees as the opener of a block, in the left-hand gutter.
 const CODE_BRANCH_WORDS = Object.freeze(new Set(BLOCK_WORDS));
@@ -672,9 +778,14 @@ const OUTCOME = Object.freeze({
 
 // ═══ 13b. The filters, by the name they report ═══════════════════════════════
 const FILTER = Object.freeze({
+	DropAnonymous: "drop-anonymous",
 	DropUsages: "drop-usages",
 	DropNoStructure: "drop-no-structure",
 });
+
+// The suffix the parser puts on a callback body that has no name of its own
+// (`useMode#anon@12`). Such a body is not a util: nothing can call it.
+const ANONYMOUS_MARKER = "#anon@";
 
 // ═══ 13c. Actions a repair can carry ═════════════════════════════════════════
 const ACTION = Object.freeze({
@@ -693,4 +804,4 @@ const TONE = Object.freeze({
 	Off: "off",
 });
 
-export { SIGNAL, SIGNAL_ORDER, TIER, THRESHOLD_KEY_MEANINGS, VETO, DUPLICATE_GATES, SIMILAR_GATES, PREDICATE_NAME_RE, STATUS_FIELDS, BRANCH_KINDS, PREDICATE_KINDS, COMPARISON_OPS, LOGICAL_OPS, TRASH_OPS, EXPRESSION_KINDS, JSX_KINDS, STATEMENT_KINDS, AST_KINDS, STRUCTURAL_KINDS, FLOW_KINDS, FLOW_RARITY, flowRarity, flowWord, DECLARING_KINDS, RENAMED_KINDS, INTERCHANGEABLE_KINDS, isInterchangeable, partnersOf, kindsOfFamily, baseKind, SIDE_EFFECTS, TOOL, PLUGIN, RULE_ID, INDEX_FILE, CATALOG_FILE, INDEX_DIR, REPORTS_DIR, HASH_CHARS, ESLINT_SCRIPT, PROBE_FILE, ANY_PATH, INDEX_STATES, STATE_COLD, STATE, isIndexState, type EnsureState, type IndexState, SEVERITY, PHASE, KIND, KIND_LIST, KIND_SEVERITY, severityOf, CODE, WARN_PREFIX, SIDE, MARK, ROW, OUTCOME, FILTER, ACTION, TONE, WORD_TOKEN_RE, CALL_SITE_RE, CALL_KEYWORDS, CODE_KEYWORDS, CODE_BRANCH_WORDS, SCOPE_FILE_SUFFIXES, SCOPE_SKIP_DIRS };
+export { SIGNAL, SIGNAL_ORDER, TIER, CATEGORY, EVIDENCE_STATE, RULE, CATEGORY_RULES, VOCABULARY, STRUCTURE_RULE_OF, AST_RULE_OF, PART_MARKER, EXCLUDED_USAGE, ANONYMOUS_MARKER, BRANCH_KINDS, EXPRESSION_KINDS, JSX_KINDS, STATEMENT_KINDS, AST_KINDS, STRUCTURAL_KINDS, FLOW_KINDS, FLOW_RARITY, flowRarity, flowWord, DECLARING_KINDS, RENAMED_KINDS, REWRITE_PAIRS, isInterchangeable, baseKind, TOOL, PLUGIN, BUNDLE_LAYOUT, BUNDLE_BUILD_SCRIPT, RULE_ID, RECORD_VERSION, RECORD_VERSION_FIELD, recordVersionOf, HASH_CHARS, DIST_EXTENSIONS, ESLINT_SCRIPT, INDEX_STATES, STATE_COLD, STATE, isIndexState, type EnsureState, type IndexState, SEVERITY, PHASE, KIND, KIND_LIST, KIND_SEVERITY, severityOf, CODE, WARN_PREFIX, SIDE, MARK, ROW, OUTCOME, FILTER, ACTION, TONE, WORD_TOKEN_RE, CALL_SITE_RE, CALL_KEYWORDS, CODE_KEYWORDS, CODE_BRANCH_WORDS, GLOBAL_OWNERS };

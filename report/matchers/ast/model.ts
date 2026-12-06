@@ -18,7 +18,7 @@
 
 import { matchBlocks, formOf, massOf } from "@md-code/utils-uniqueness/matcher/blocks";
 import { matchAst } from "@md-code/utils-uniqueness/matcher/tree";
-import { correspondence, GROUP_WEIGHT, saturate, percentOf } from "@md-code/utils-uniqueness/evidence";
+import { correspondence, percentOf } from "@md-code/utils-uniqueness/evidence";
 
 const countNodes = (node) => {
 	if (!node) return 0;
@@ -76,7 +76,8 @@ const build = (leftCandidate, rightCandidate) => {
 		share: Math.round(block.share * 100) / 100,
 		percent: block.share >= 1 ? null : percentOf(block.share),
 		weight: block.weight,
-		confidence: Math.round(saturate(block.matched, GROUP_WEIGHT.ast) * 100) / 100,
+		// The block's own correspondence — the same share its caption prints.
+		confidence: Math.round(block.share * 100) / 100,
 	});
 
 	// A block is a CORRESPONDENCE when its root forms are the SAME construct (`return:return`,

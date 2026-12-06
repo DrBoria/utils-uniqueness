@@ -4,13 +4,14 @@
 // rule. This module is DDL and SQL only — no engine decisions, no file system
 // walk, no options. Everything here takes a connection and plain rows.
 
+import { rmSync } from "node:fs";
 import * as path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { DEFAULTS } from "@md-code/utils-uniqueness/config/defaults";
 import { STATE_COLD, isIndexState, type IndexState } from "@md-code/utils-uniqueness/constants";
 import { ensureDir } from "@md-code/utils/fs";
-import { ensureSchema, insertMany, openSqlite, stmt, tx } from "@md-code/utils/index";
+import { closeQuiet, databaseExists, ensureSchema, insertMany, openSqlite, stmt, tx, userVersion } from "@md-code/utils/index";
 
 type Db = DatabaseSync;
 
@@ -38,13 +39,23 @@ type FindingRecord = {
 	severity: number;
 	rule: string;
 	message: string;
+	/** What the row IS (`duplicate` | `duplicatedPart` | `groupOfDuplicates`). */
+	kind?: string | null;
 	pairA?: string | null;
 	pairB?: string | null;
 };
 
+/** One stored group of duplicates: its members and the anchor the row sits at. */
+type GroupRecord = {
+	id: string;
+	members: string;
+	anchor: string;
+};
+
 type ManifestEntry = { path: string; mtimeMs: number; size: number };
 
-const VERSION = 1;
+// Bumped when a stored row's shape changes: an older file is discarded whole.
+const VERSION = 2;
 
 // `stale = 1` on a fresh row: a file that is new has never been parsed either.
 const DDL = `
@@ -89,18 +100,36 @@ CREATE TABLE IF NOT EXISTS utils_findings (
 	severity INTEGER,
 	rule TEXT,
 	message TEXT,
+	kind TEXT,
 	pair_a TEXT,
 	pair_b TEXT
 );
 CREATE INDEX IF NOT EXISTS utils_findings_by_file ON utils_findings (path);
+CREATE TABLE IF NOT EXISTS utils_groups (
+	id TEXT PRIMARY KEY,
+	members TEXT NOT NULL,
+	anchor TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
 	key TEXT PRIMARY KEY,
 	value TEXT
 );
 `;
 
+/** An index written by another schema is DISCARDED, not migrated: every table is
+ *  a cache of a build, and `ensureSchema` cannot add a column in place. */
+const discardForeign = (file: string): void => {
+	if (!databaseExists(file)) return;
+	const probe = openSqlite({ file });
+	const version = userVersion(probe.db);
+	closeQuiet(probe);
+	if (version === VERSION) return;
+	for (const suffix of ["", "-wal", "-shm"]) rmSync(`${file}${suffix}`, { force: true });
+};
+
 const open = (file: string): { db: Db; file: string; close: () => void } => {
 	ensureDir(path.dirname(file));
+	discardForeign(file);
 	const handle = openSqlite({ file });
 	ensureSchema(handle.db, { version: VERSION, ddl: DDL });
 
@@ -201,6 +230,12 @@ const clearStale = (db: Db, files: readonly string[]): void => {
 	});
 };
 
+/** Mark EVERY manifest row stale: the index was written under another record
+ *  shape, so no stored fact may be reused. `stale = 1` is exactly what
+ *  `diffManifest` reads as "re-parse", so the next build parses every file even
+ *  though none of them changed. Blobs stay where they are until they are replaced. */
+const markAllStale = (db: Db): number => Number(stmt(db, "UPDATE manifest SET stale = 1").run().changes);
+
 const putFacts = (db: Db, rows: readonly FactRow[]): void => {
 	insertMany(
 		db,
@@ -291,10 +326,35 @@ const clearPairs = (db: Db): void => {
 	stmt(db, "DELETE FROM utils_pairs").run();
 };
 
+// The pairs the last build kept, as it stored them: two entity ids (`path#name`),
+// the engine's answer and the sentence. The warm run rebuilds the page's data
+// from this table instead of re-running the compare.
+const allPairs = (db: Db): PairRecord[] => {
+	const rows = stmt(db, "SELECT a, b, filter, signals, confidence, tier, reason FROM utils_pairs ORDER BY a, b").all() as {
+		a: string;
+		b: string;
+		filter: string;
+		signals: string;
+		confidence: number;
+		tier: string;
+		reason: string;
+	}[];
+
+	return rows.map((row) => ({
+		a: row.a,
+		b: row.b,
+		filter: row.filter,
+		signals: row.signals,
+		confidence: row.confidence,
+		tier: row.tier,
+		reason: row.reason,
+	}));
+};
+
 const putFindings = (db: Db, rows: readonly FindingRecord[]): void => {
 	insertMany(
 		db,
-		'INSERT INTO utils_findings (path, line, "column", end_line, end_column, severity, rule, message, pair_a, pair_b) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		'INSERT INTO utils_findings (path, line, "column", end_line, end_column, severity, rule, message, kind, pair_a, pair_b) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 		rows.map((row) => [
 			row.path,
 			row.line,
@@ -304,6 +364,7 @@ const putFindings = (db: Db, rows: readonly FindingRecord[]): void => {
 			row.severity,
 			row.rule,
 			row.message,
+			row.kind ?? null,
 			row.pairA ?? null,
 			row.pairB ?? null,
 		]),
@@ -313,7 +374,7 @@ const putFindings = (db: Db, rows: readonly FindingRecord[]): void => {
 const findingsFor = (db: Db, file: string): FindingRecord[] => {
 	const rows = stmt(
 		db,
-		'SELECT path, line, "column", end_line, end_column, severity, rule, message, pair_a, pair_b FROM utils_findings WHERE path = ? ORDER BY line, "column", message',
+		'SELECT path, line, "column", end_line, end_column, severity, rule, message, kind, pair_a, pair_b FROM utils_findings WHERE path = ? ORDER BY line, "column", message',
 	).all(file) as {
 		path: string;
 		line: number;
@@ -323,6 +384,7 @@ const findingsFor = (db: Db, file: string): FindingRecord[] => {
 		severity: number;
 		rule: string;
 		message: string;
+		kind: string | null;
 		pair_a: string | null;
 		pair_b: string | null;
 	}[];
@@ -336,6 +398,7 @@ const findingsFor = (db: Db, file: string): FindingRecord[] => {
 		severity: row.severity,
 		rule: row.rule,
 		message: row.message,
+		kind: row.kind,
 		pairA: row.pair_a,
 		pairB: row.pair_b,
 	}));
@@ -345,12 +408,35 @@ const clearFindings = (db: Db): void => {
 	stmt(db, "DELETE FROM utils_findings").run();
 };
 
+const putGroups = (db: Db, rows: readonly GroupRecord[]): void => {
+	insertMany(
+		db,
+		"INSERT OR REPLACE INTO utils_groups (id, members, anchor) VALUES (?, ?, ?)",
+		rows.map((row) => [row.id, row.members, row.anchor]),
+	);
+};
+
+const clearGroups = (db: Db): void => {
+	stmt(db, "DELETE FROM utils_groups").run();
+};
+
+/** The groups of the last build, in the order the build wrote them. */
+const allGroups = (db: Db): GroupRecord[] =>
+	(stmt(db, "SELECT id, members, anchor FROM utils_groups ORDER BY id").all() as {
+		id: string;
+		members: string;
+		anchor: string;
+	}[]).map((row) => ({ id: row.id, members: row.members, anchor: row.anchor }));
+
 export {
 	DDL,
 	VERSION,
 	allFacts,
 	allFeatureKeys,
+	allGroups,
+	allPairs,
 	clearFindings,
+	clearGroups,
 	clearPairs,
 	clearStale,
 	diffManifest,
@@ -364,11 +450,13 @@ export {
 	getProgress,
 	getState,
 	hasStale,
+	markAllStale,
 	open,
 	pathsOf,
 	putFacts,
 	putFeatures,
 	putFindings,
+	putGroups,
 	putPairs,
 	setHeartbeat,
 	setMeta,
@@ -378,6 +466,7 @@ export {
 	type FactRow,
 	type FeatureRow,
 	type FindingRecord,
+	type GroupRecord,
 	type ManifestEntry,
 	type PairRecord,
 };

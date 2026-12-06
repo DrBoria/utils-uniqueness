@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { Project, ts } from "ts-morph";
 import { columnAt, siteOf } from "@md-code/utils-uniqueness/normalize/node-position";
 import { MIN_PART_STATEMENTS } from "@md-code/utils-uniqueness/config/defaults";
+import { callUsageOf, jsxUsageOf } from "@md-code/utils-uniqueness/entities/tree/usage";
 
 // ---------------------------------------------------------------------------
 // Function discovery — EVERY function: top-level, nested, callbacks, and
@@ -25,6 +26,10 @@ let project = null;
 let projectConfig = null;
 let explicitConfig = null;
 let fileCache = new Map();
+// How many source files the project held when a file was first asked for: everything
+// the parse adds to the program (the targets a re-export hop reads, a `.d.ts` the
+// checker pulls for a global) sits after this mark and goes back with the file.
+let fileBaselines = new Map();
 
 const setTsConfig = (configPath) => {
 	const next = configPath ? path.resolve(configPath) : null;
@@ -32,6 +37,7 @@ const setTsConfig = (configPath) => {
 	explicitConfig = next;
 	project = null;
 	fileCache = new Map();
+	fileBaselines = new Map();
 };
 
 const configFor = (fileAbs) => {
@@ -111,6 +117,7 @@ const releaseProject = () => {
 	project = null;
 	projectConfig = null;
 	fileCache = new Map();
+	fileBaselines = new Map();
 };
 
 // ONE FILE AT A TIME MEANS LETTING IT GO. The program is shared across files and must
@@ -120,19 +127,40 @@ const releaseProject = () => {
 // the source file once its facts are taken is safe: module resolution reads from disk on
 // demand, so a later file that imports this one brings it back for exactly as long as
 // that question needs it.
+const releaseExtraSources = (baseline) => {
+	if (project === null || baseline === undefined) return;
+	const files = project.getSourceFiles();
+	for (let index = files.length - 1; index >= baseline; index -= 1) {
+		const extra = files[index];
+		fileCache.delete(extra.getFilePath());
+		try {
+			project.removeSourceFile(extra);
+		} catch {
+			/* the file was already dropped with its owner */
+		}
+	}
+};
+
 const releaseFile = (fileAbs) => {
 	if (project === null) return false;
+	const baseline = fileBaselines.get(fileAbs);
+	fileBaselines.delete(fileAbs);
 	const cached = fileCache.get(fileAbs);
 	if (cached) fileCache.delete(fileAbs);
 	const source = cached ?? project.getSourceFile(fileAbs);
-	if (!source) return false;
-	try {
-		project.removeSourceFile(source);
+	if (!source) {
+		releaseExtraSources(baseline);
 
-		return true;
-	} catch {
 		return false;
 	}
+	try {
+		project.removeSourceFile(source);
+	} catch {
+		/* the file was already dropped */
+	}
+	releaseExtraSources(baseline);
+
+	return true;
 };
 
 // Which `tsconfig.json` a file belongs to (the nearest one above it). Exposed so a
@@ -144,7 +172,9 @@ const tsConfigFor = (fileAbs) => configFor(fileAbs);
 const sourceFileFor = (fileAbs) => {
 	const cached = fileCache.get(fileAbs);
 	if (cached) return cached;
-	const file = projectFor(fileAbs).addSourceFileAtPath(fileAbs);
+	const program = projectFor(fileAbs);
+	if (!fileBaselines.has(fileAbs)) fileBaselines.set(fileAbs, program.getSourceFiles().length);
+	const file = program.addSourceFileAtPath(fileAbs);
 	fileCache.set(fileAbs, file);
 
 	return file;
@@ -310,6 +340,7 @@ const toPlainTreeInner = (node) => {
 			kind: "call",
 			label: calleeName(node),
 			arity: typeof node.getArguments === "function" ? node.getArguments().length : 0,
+			usage: callUsageOf(node),
 			...callSpan(node),
 			children,
 		};
@@ -318,12 +349,14 @@ const toPlainTreeInner = (node) => {
 		return {
 			kind: "new",
 			label: calleeName({ getExpression: () => node.getExpression() }),
+			usage: callUsageOf(node),
 			children: kids(node.getArguments()),
 		};
 	if (node.isKind(ts.SyntaxKind.TaggedTemplateExpression))
 		return {
 			kind: "call",
 			label: calleeName({ getExpression: () => node.getTag() }),
+			usage: callUsageOf(node),
 			children: [{ kind: "template", label: "template", children: [] }],
 		};
 	if (node.isKind(ts.SyntaxKind.AwaitExpression))
@@ -342,11 +375,17 @@ const toPlainTreeInner = (node) => {
 		return {
 			kind: "jsx",
 			label: jsxTagName(node.getOpeningElement().getTagNameNode()),
+			usage: jsxUsageOf(node.getOpeningElement().getTagNameNode()),
 			children: [...kids(node.getOpeningElement().getAttributes()), ...kids(node.getJsxChildren())],
 		};
 	}
 	if (node.isKind(ts.SyntaxKind.JsxSelfClosingElement))
-		return { kind: "jsx", label: jsxTagName(node.getTagNameNode()), children: kids(node.getAttributes()) };
+		return {
+			kind: "jsx",
+			label: jsxTagName(node.getTagNameNode()),
+			usage: jsxUsageOf(node.getTagNameNode()),
+			children: kids(node.getAttributes()),
+		};
 	if (node.isKind(ts.SyntaxKind.JsxAttribute)) {
 		const nameNode = node.getNameNode();
 		return {
@@ -773,11 +812,57 @@ const typeNodeOf = (type, anchor = null, seen = null, depth = 0) => {
 	}
 };
 
+// The type checker is asked only when it can answer. A file that is not real
+// source (a README handed to the walk, a CJS script the bundled compiler chokes
+// on) makes these calls throw deep inside TypeScript — `getCheckFlags` on an
+// undefined symbol — and one such file used to kill the whole build. A failed
+// question is "no type", never a crash.
+const safeTypeOf = (node) => {
+	try {
+		return node && typeof node.getType === "function" ? node.getType() : null;
+	} catch {
+		return null;
+	}
+};
+
+const safeCallSignatures = (type) => {
+	try {
+		return type && typeof type.getCallSignatures === "function" ? type.getCallSignatures() : [];
+	} catch {
+		return [];
+	}
+};
+
+const safeReturnTypeOf = (signature) => {
+	try {
+		return signature && typeof signature.getReturnType === "function" ? signature.getReturnType() : null;
+	} catch {
+		return null;
+	}
+};
+
+/** The display text of a node's type, "" when the checker cannot answer. */
+const typeTextOf = (node) => {
+	const type = safeTypeOf(node);
+	try {
+		return type && typeof type.getText === "function" ? sanitizeTypeText(type.getText()) : "";
+	} catch {
+		return "";
+	}
+};
+
+/** The structured type tree of a node, null when the checker cannot answer. */
+const typeNodeFor = (node, anchor) => {
+	const type = safeTypeOf(node);
+
+	return type ? typeNodeOf(type, anchor) : null;
+};
+
 const paramInfo = (p) => ({
 	name: p.getName() || "?",
-	type: p.getType() ? sanitizeTypeText(p.getType().getText()) : "",
+	type: typeTextOf(p),
 	// The STRUCTURED type, beside the display text: the deep comparison reads this.
-	typeNode: p.getType() ? typeNodeOf(p.getType(), p) : null,
+	typeNode: typeNodeFor(p, p),
 	hasDefault: !!p.getInitializer(),
 	isRest: !!p.getDotDotDotToken(),
 	isOptional: p.isOptional ? p.isOptional() : false,
@@ -1078,7 +1163,7 @@ const expressionEntry = (expression, line) => {
 	// deep comparison reads this, so `return line` (string) never matches
 	// `return prev` (Record<string, unknown>).
 	const typeNode =
-		expression && typeof expression.getType === "function" ? typeNodeOf(expression.getType(), expression) : null;
+		expression && typeof expression.getType === "function" ? typeNodeFor(expression, expression) : null;
 
 	return { ...shape, type: returnTypeOf(expression), typeNode, line, ...display };
 };
@@ -1111,12 +1196,11 @@ const buildDescriptor = (node, sourceFile, fileAbs) => {
 	// leaks the parameter types into the return-role classification (both a
 	// `Day`-returning and a `string`-returning function would read as "string").
 	// The call signature's return type is the actual return type.
-	const callSig = node.getType() && node.getType().getCallSignatures ? node.getType().getCallSignatures() : [];
-	const returnType =
-		callSig.length && callSig[0].getReturnType() ? sanitizeTypeText(callSig[0].getReturnType().getText()) : "";
+	const callSig = safeCallSignatures(safeTypeOf(node));
+	const signatureType = callSig.length ? safeReturnTypeOf(callSig[0]) : null;
+	const returnType = signatureType ? sanitizeTypeText(signatureType.getText()) : "";
 	// The declared return type as a STRUCTURED tree, beside the display text.
-	const returnTypeNode =
-		callSig.length && callSig[0].getReturnType() ? typeNodeOf(callSig[0].getReturnType(), node) : null;
+	const returnTypeNode = signatureType ? typeNodeOf(signatureType, node) : null;
 	const isAsync = node.getModifiers().some((m) => m.isKind(ts.SyntaxKind.AsyncKeyword));
 	const isGenerator = typeof node.getAsteriskToken === "function" ? node.getAsteriskToken() != null : false;
 

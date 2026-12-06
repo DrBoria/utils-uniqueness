@@ -26,7 +26,7 @@ const EVIDENCE_LABELS = Object.freeze({
 	roleSeq: "parameter roles",
 	returnRoleMatch: "same return kind",
 	returnsSim: "returned values",
-	nameSim: "name similarity",
+	nameSim: "name overlap",
 	candidateKey: "params (local)",
 	canonicalKey: "params (canonical)",
 	matchType: "signature match",

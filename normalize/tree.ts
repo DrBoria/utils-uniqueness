@@ -1,8 +1,10 @@
 "use strict";
 
 import { pipe, map } from "remeda";
-import { STRUCTURE_BY_SIZE_NODES } from "@md-code/utils-uniqueness/config/defaults";
-import { STRUCTURAL_KINDS, DECLARING_KINDS, RENAMED_KINDS, SIDE_EFFECTS } from "@md-code/utils-uniqueness/constants";
+import { STRUCTURAL_KINDS, DECLARING_KINDS, RENAMED_KINDS } from "@md-code/utils-uniqueness/constants";
+
+// How large a body must be before its shape stops being a coincidence.
+const STRUCTURE_BY_SIZE_NODES = 12;
 
 // ── THE TREE, READ FOUR WAYS ───────────────────────────────────────────────
 //
@@ -54,30 +56,9 @@ const structure = (tree) => {
 };
 
 // ---------------------------------------------------------------------------
-// Side effects: what the body does to the outside world. Purely structural —
-// no callee or receiver names are consulted — so there is nothing to keep in
-// sync with the codebase. The list of effects and their wording is vocabulary
-// (`constants.js → SIDE_EFFECTS`); this only decides which of them occur.
-// ---------------------------------------------------------------------------
-
-const sideEffects = (tree, flags) => {
-	const found = new Set();
-	const visit = (node) => {
-		if (!node) return;
-		for (const effect of SIDE_EFFECTS) if (effect.kinds.includes(node.kind)) found.add(effect.key);
-		for (const child of node.children || []) visit(child);
-	};
-	visit(tree);
-	// An async body is an await boundary even when it never writes `await`.
-	if (flags && flags.async) found.add("await");
-
-	return SIDE_EFFECTS.filter((effect) => found.has(effect.key));
-};
-
-// ---------------------------------------------------------------------------
 // Tree normalization: rename local identifiers to positional placeholders so
-// `a + b` and `x + y` compare equal, while preserving call targets and
-// structure.
+// `a + b` and `x + y` compare equal, while preserving call targets, property
+// names and structure.
 // ---------------------------------------------------------------------------
 
 const normalizeTree = (tree) => {
@@ -113,6 +94,9 @@ const normalizeTree = (tree) => {
 		endLine: tree.endLine,
 		// How many arguments a call passes — the number the counter column shows.
 		arity: tree.arity,
+		// WHICH declaration a call / JSX tag stands for: the parser resolved it, so
+		// the matchers can tell a shared dependency from a copied declaration.
+		usage: tree.usage,
 		// The syntax name travels with the node: the page prints `VariableDeclaration`
 		// instead of the short `var-decl`.
 		syntax: tree.syntax ?? kind,
@@ -216,5 +200,5 @@ const sitesByKind = (tree, kinds = null, out = new Map()) => {
 	return out;
 };
 
-export { normalizeTree, names, kinds, calls, callTargets, sideEffects, structure, linesByKind, sitesByKind };
+export { normalizeTree, names, kinds, calls, callTargets, structure, linesByKind, sitesByKind };
 export const nodes = nodeCount;

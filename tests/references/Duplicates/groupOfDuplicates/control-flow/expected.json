@@ -1,29 +1,16 @@
 {
 	"findings": [
 		{
-			"path": "a.ts",
-			"line": 1,
-			"code": "groupOfDuplicates"
-		},
-		{
 			"path": "b.ts",
 			"line": 1,
-			"code": "groupOfDuplicates"
-		},
-		{
-			"path": "c.ts",
-			"line": 1,
-			"code": "groupOfDuplicates"
-		},
-		{
-			"path": "d.ts",
-			"line": 1,
-			"code": "groupOfDuplicates"
-		}
-	],
-	"groups": [
-		{
-			"members": ["a.ts", "b.ts", "c.ts", "d.ts"]
+			"code": "groupOfDuplicates",
+			"severity": "error",
+			"members": [
+				{ "name": "toggleWholeWord", "path": "c.ts", "line": 1 },
+				{ "name": "anon@8", "path": "c.ts#toggleWholeWord", "line": 8 },
+				{ "name": "toggleRegex", "path": "d.ts", "line": 1 },
+				{ "name": "anon@7", "path": "d.ts#toggleRegex", "line": 7 }
+			]
 		}
 	]
 }

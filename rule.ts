@@ -4,18 +4,22 @@
 // print the findings it stored (or say why there are none). No parsing of the
 // workspace happens here — a rule hook must return immediately.
 
-import * as path from "node:path";
-
-import { SCHEMA, DEFAULTS, type UtilsUniquenessOptions } from "@md-code/utils-uniqueness/config/defaults";
+import { SCHEMA, DEFAULTS } from "@md-code/utils-uniqueness/config/defaults";
+import type { UtilsUniquenessOptions } from "@md-code/utils-uniqueness/config/defaults";
 import { PLUGIN, RULE_ID, ESLINT_SCRIPT, STATE, TOOL } from "@md-code/utils-uniqueness/constants";
 import type { Descriptor } from "@md-code/utils-uniqueness/findings";
 import { indexBuildFailed, indexBuilding } from "@md-code/utils-uniqueness/report/notices";
-import { canonicalRoot, relPosix } from "@md-code/utils/fs";
+import { canonicalRoot, relativePathOf } from "@md-code/utils/fs";
 import { isCliEntry } from "@md-code/utils/process";
+import { installFailureHandler } from "@md-code/utils/errors";
 
 import { ensure, failureReason, findingsFor, findingsLive, progressOf } from "@md-code/utils-uniqueness/index/workflow";
 
 type Location = { line: number; column: number };
+
+// The one global failure handler of this workspace is installed as soon as the
+// plugin loads: anything that escapes the rule ends in one announced line.
+installFailureHandler();
 
 type NoticeId = "indexBuilding" | "indexFailed";
 
@@ -36,12 +40,6 @@ type RuleContext = {
 };
 
 type Listener = (node?: { loc?: { start?: Location } }) => void;
-
-const isUnder = (root: string, file: string): boolean => {
-	const rel = path.relative(root, file);
-
-	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 
 const textOf = (context: RuleContext): string =>
 	context.sourceCode?.text ?? context.getSourceCode?.()?.text ?? "";
@@ -64,8 +62,9 @@ const create = (context: RuleContext) => {
 	const options = (context.options?.[0] ?? {}) as UtilsUniquenessOptions;
 	const root = canonicalRoot(String(context.cwd ?? process.cwd()));
 	const filename = canonicalRoot(String(context.filename ?? context.getFilename?.() ?? ""));
-	if (!isUnder(root, filename)) return {};
-	const rel = relPosix(root, filename);
+	// A file OUTSIDE the lint root is processed like one inside it: one root-relative
+	// POSIX spelling, and its findings print in that file.
+	const rel = relativePathOf(root, filename);
 	const outcome = ensure({ ...options, root } as UtilsUniquenessOptions);
 	if (outcome.state !== STATE.Ready || !outcome.db) {
 		// Same three sentences the notices table builds, but reported through
@@ -102,14 +101,15 @@ const create = (context: RuleContext) => {
 const meta = {
 	type: "problem" as const,
 	docs: {
-		description: "Report workspace utils that duplicate one another, and utils that are missing.",
+		description: "Report application utils that duplicate a canonical util.",
 	},
 	schema: [SCHEMA],
 	messages: {
-		// The message id is the finding code: `report/errorTypes` renders the
-		// sentence for the page and the catalog, and it arrives here as-is. The kind
-		// is the geometry (`duplicate`); the tier is the finding's own severity.
+		// One message id per finding KIND: the geometry, never a severity. ESLint's
+		// configured severity is the only severity a reader sees.
 		duplicate: "{{reason}}",
+		duplicatedPart: "{{reason}}",
+		groupOfDuplicates: "{{reason}}",
 		// The same sentences `report/notices` builds for the same two states.
 		indexBuilding: "{{progress}}",
 		indexFailed: "{{reason}}",

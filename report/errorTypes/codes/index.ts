@@ -39,6 +39,7 @@ const CODES = {
 	[CODE.Composition]: { kind: null, sentence: (p) => fill(PHRASES.filterComposition, p) },
 	[CODE.CompositionReverse]: { kind: null, sentence: (p) => fill(PHRASES.filterCompositionReverse, p) },
 	[CODE.TrivialBody]: { kind: null, sentence: (p) => fill(PHRASES.filterTrivialBody, p) },
+	[CODE.AnonymousBody]: { kind: null, sentence: (p) => fill(PHRASES.filterAnonymous, p) },
 
 	[CODE.LibHint]: { kind: null, sentence: (p) => fill(PHRASES.libHint, p) },
 

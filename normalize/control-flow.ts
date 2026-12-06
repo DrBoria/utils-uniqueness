@@ -6,6 +6,7 @@ import { pipe, map } from "remeda";
 // body (branch / loop / return / throw / call / assign / await / yield). The list
 // is vocabulary: see ../constants section 5c.
 import { FLOW_KINDS } from "@md-code/utils-uniqueness/constants";
+import { usageKey } from "@md-code/utils-uniqueness/entities/tree/usage";
 
 // ---------------------------------------------------------------------------
 // Control-flow sequence: an ordered, name-independent trace of the structural
@@ -37,6 +38,10 @@ const flowSteps = (tree, stack = [], out = []) => {
 			column: tree.column ?? null,
 			columnEnd: tree.columnEnd ?? null,
 			endLine: tree.endLine ?? null,
+			// WHICH declaration the step's node names, when it is a call / `new` / a JSX
+			// tag: a usage both sides share is a dependency, not a copy, so the matcher
+			// leaves its observation out of the evidence.
+			usage: usageKey(tree.usage),
 		});
 	const isScope = tree.kind === "func";
 	const next = isFlow ? [...stack, kind] : isScope ? [...stack, "fn"] : stack;

@@ -72,7 +72,7 @@ const verdictRows = (rows) =>
 		loc(f.left),
 		`${f.right?.name ?? "—"}`,
 		loc(f.right),
-		`${f.confidence != null ? f.confidence.toFixed(2) : "—"}`,
+		`${(f.score ?? f.confidence) != null ? (f.score ?? f.confidence).toFixed(2) : "—"}`,
 		f.decision
 			? `${f.decision.signals.reduce((top, s) => (s.contribution > top.contribution ? s : top), f.decision.signals[0]).label}`
 			: "—",
@@ -81,7 +81,7 @@ const verdictRows = (rows) =>
 
 // The same four explanations the page draws, as markdown: what the signature
 // table, the construct table, the step alignment and the two trees show. Without
-// them "confidence 0.66" is a number nobody can check in a terminal.
+// them "score 0.66" is a number nobody can check in a terminal.
 const matcherBlocks = (index, finding) => {
 	const left = lookupCandidate(index, finding.left);
 	const right = lookupCandidate(index, finding.right);
@@ -119,7 +119,7 @@ const findingBlock = (f, index = candidateIndex([])) => {
 };
 
 // The same block, plus the row the table carries above it: the id, the two names
-// with their locations, the confidence and the signal that decided it. This is
+// with their locations, the score and the signal that decided it. This is
 // the whole console entry for one finding, as a single string.
 const findingText = (f, index = candidateIndex([])) => {
 	const top = f.decision
@@ -128,7 +128,7 @@ const findingText = (f, index = candidateIndex([])) => {
 	const head = [
 		`\`${f.id}\``,
 		`${f.left?.name ?? "—"}  ${loc(f.left)}  →  ${f.right?.name ?? "—"}  ${loc(f.right)}`,
-		`confidence ${f.confidence != null ? f.confidence.toFixed(2) : "—"}${top ? ` · top signal ${top.label}` : ""}`,
+		`score ${(f.score ?? f.confidence) != null ? (f.score ?? f.confidence).toFixed(2) : "—"}${top ? ` · top signal ${top.label}` : ""}`,
 		"",
 	];
 
@@ -138,7 +138,7 @@ const findingText = (f, index = candidateIndex([])) => {
 const renderTier = (tier, findings, index = candidateIndex([])) => {
 	const rows = findings
 		.filter((f) => f.kind === KIND.Duplicate && f.tier === tier)
-		.sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
+		.sort((a, b) => ((b.score ?? b.confidence) ?? 0) - ((a.score ?? a.confidence) ?? 0));
 	if (rows.length === 0) return [];
 
 	const lines = [];
@@ -146,7 +146,7 @@ const renderTier = (tier, findings, index = candidateIndex([])) => {
 	lines.push("");
 	lines.push(
 		...table(
-			["Id", "Local util", "Location", "Canonical", "Canonical location", "Confidence", "Top signal", "Fix"],
+			["Id", "Local util", "Location", "Canonical", "Canonical location", "Score", "Top signal", "Fix"],
 			verdictRows(rows),
 		),
 	);
@@ -165,13 +165,13 @@ const renderParts = (findings) => {
 		`## Partial duplicates (${findings.length})`,
 		"",
 		...table(
-			["Part", "Location", "Replace with", "From", "Confidence", "Why"],
+			["Part", "Location", "Replace with", "From", "Score", "Why"],
 			findings.map((f) => [
 				`${f.left?.name ?? "—"}`,
 				loc(f.left),
 				`\`${f.right?.name ?? "—"}\``,
 				`\`${f.right?.path ?? "—"}\``,
-				f.confidence != null ? f.confidence.toFixed(2) : "—",
+				(f.score ?? f.confidence) != null ? (f.score ?? f.confidence).toFixed(2) : "—",
 				f.message,
 			]),
 		),
@@ -189,8 +189,12 @@ const renderMembers = (title, intro, findings) => {
 		lines.push("");
 		lines.push(
 			...table(
-				["Function", "Location", "Confidence"],
-				(f.members ?? []).map((m) => [`${m.name}`, loc(m), m.confidence != null ? m.confidence.toFixed(2) : "—"]),
+				["Function", "Location", "Score"],
+							(f.members ?? []).map((m) => [
+								`${m.name}`,
+								loc(m),
+								(m.score ?? m.confidence) != null ? (m.score ?? m.confidence).toFixed(2) : "—",
+							]),
 			),
 		);
 		lines.push(`**Fix** — ${f.fix?.text ?? ""}`);
@@ -215,7 +219,7 @@ const renderFolderSections = (comp, findings) => {
 		lines.push("");
 		lines.push(
 			...table(
-				["Local util", "Location", "Canonical", "Canonical location", "Confidence", "Top signal", "Fix"],
+							["Local util", "Location", "Canonical", "Canonical location", "Score", "Top signal", "Fix"],
 				verdictRows(rows).map((r) => r.slice(1)),
 			),
 		);
@@ -291,7 +295,7 @@ const renderGroups = (groups) => {
 		}
 	});
 
-	return [`## Group of duplicates (${list.length})`, "", ...table(["Id", "Member", "Location", "Group", "Canonical location", "Confidence", "Top signal", "Fix"], rows), ""];
+	return [`## Group of duplicates (${list.length})`, "", ...table(["Id", "Member", "Location", "Group", "Canonical location", "Score", "Top signal", "Fix"], rows), ""];
 };
 
 const renderUtilsReport = (comp, verbose, notices = takeNotices()) => {

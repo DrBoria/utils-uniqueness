@@ -1,105 +1,97 @@
 "use strict";
 
-// THE INDEX: options, the one pair loop, and the rule's two answers. `comparePairs` is
-// the single funnel — the build feeds it the whole corpus, the editor adds the live
-// file — so a saved file and a dirty one cannot drift apart. Store.ts is every line
-// of SQL; worker.ts is the thread entry that walks the phases in order.
+// THE INDEX: options, the one pair loop, and the rule's two answers. `comparePairs`
+// is the single funnel — the build feeds it the whole corpus, the editor adds the
+// live file — so a saved file and a dirty one cannot drift apart. Store.ts is every
+// line of SQL; worker.ts is the thread entry that walks the phases in order.
 
 import * as path from "node:path";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-import { DEFAULT_MEMORY, DEFAULTS } from "@md-code/utils-uniqueness/config/defaults";
-import { inUtilsFolder, isKnownDuplicate, normalizeFolders } from "@md-code/utils-uniqueness/config/paths";
-import { CATALOG_FILE, ESLINT_SCRIPT, HASH_CHARS, INDEX_DIR, INDEX_FILE, PHASE, REPORTS_DIR, STATE, TOOL } from "@md-code/utils-uniqueness/constants";
+import { DEFAULTS } from "@md-code/utils-uniqueness/config/defaults";
+import { inUtilsFolder, isKnownDuplicate } from "@md-code/utils-uniqueness/config/paths";
+import { DIST_EXTENSIONS, ESLINT_SCRIPT, HASH_CHARS, RECORD_VERSION, STATE } from "@md-code/utils-uniqueness/constants";
 import type { EnsureState } from "@md-code/utils-uniqueness/constants";
 
-import { corpusOf, entityRecords, type Entity } from "@md-code/utils-uniqueness/corpus";
-import { capSimilarFanout, dedupPairs, isTrash, matchAppPairs, matchPairs } from "@md-code/utils-uniqueness/decision-maker";
+import { corpusOf, entityRecords } from "@md-code/utils-uniqueness/corpus";
+import type { Entity } from "@md-code/utils-uniqueness/corpus";
+import { dedupPairs, matchPairs, verdictOf } from "@md-code/utils-uniqueness/decision-maker";
+import type { CompareConfig, Match } from "@md-code/utils-uniqueness/decision-maker";
 import { applyFilters } from "@md-code/utils-uniqueness/filter/index";
-import { clusterAppPairs } from "@md-code/utils-uniqueness/filter/app-pairs";
-import { findMissingUtils } from "@md-code/utils-uniqueness/filter/missing-util";
-import { collectTrashClusters, mergeClusters, splitTrashClusters } from "@md-code/utils-uniqueness/filter/trash";
 import { descriptorOf, findingsOf } from "@md-code/utils-uniqueness/findings";
-import { matchSignals } from "@md-code/utils-uniqueness/matcher/index";
-import { canonicalRoot } from "@md-code/utils/fs";
-import { digest } from "@md-code/utils/hash/node";
+// The manifest, through the package self-reference the compiled output uses.
+import * as pkg from "@md-code/utils-uniqueness/package.json";
+import { digest, hashSnapshot } from "@md-code/utils/hash/node";
+import { walk } from "@md-code/utils/fs";
 import { isCliEntry } from "@md-code/utils/process";
 import { createChain } from "@md-code/utils/chain";
 import type { Chain, Json, Outcome } from "@md-code/utils/chain";
+import { SCORING_VERSION } from "@md-code/utils/evidence/scoring";
 
 import * as store from "./store";
+import { resolveOptions } from "./options";
+import type { Input, Options } from "./options";
 import { inWorkerThread, nodeAdapter } from "@md-code/utils/chain/node";
 
-const strings = (value) => (Array.isArray(value) ? value.map(String) : []);
-const bagOf = (value) => (value && typeof value === "object" ? value : {});
+/** The matcher the pairing asks: the engine's config is handed straight through. */
+const signalsOf = (a: Entity, b: Entity, config: CompareConfig) => {
+	const outcome = verdictOf(a, b, config.scoring);
 
-type Options = ReturnType<typeof resolveOptions>;
+	return outcome.pruned ? { pruned: true } : { pruned: false, decision: outcome.decision };
+};
 
-/** The rule's options, once: read by the rule to open the index, re-read by the worker. */
-const resolveOptions = (input) => {
-	const s = input ?? {};
-	const root = canonicalRoot(String(s.root ?? process.cwd()));
-	const indexPath = path.resolve(root, INDEX_DIR);
-	const catalogFile = path.join(path.resolve(root, REPORTS_DIR), CATALOG_FILE);
-	const memory = s.memory ?? {};
-	const overview = s.overviewPath;
-
-	return {
-		root,
-		utilsFolder: normalizeFolders(strings(s.utilsFolder)),
-		weights: { ...DEFAULTS.weights, ...bagOf(s.weights) },
-		thresholds: { ...DEFAULTS.thresholds, ...bagOf(s.thresholds) },
-		limits: { ...DEFAULTS.limits, ...bagOf(s.limits) },
-		knownDuplicates: Array.isArray(s.knownDuplicates) ? s.knownDuplicates : [],
-		tsconfig: s.tsconfig ? path.resolve(root, String(s.tsconfig)) : null,
-		// Resolved: the worker re-resolves; the paths below are what both sides compare.
-		indexPath,
-		indexDir: indexPath,
-		dbFile: path.join(indexPath, INDEX_FILE),
-		exportPath: path.dirname(catalogFile),
-		catalogFile,
-		overviewPath: overview ?? false ? path.resolve(root, String(overview)) : null,
-		memory: {
-			budgetMb: Number(memory.budgetMb ?? DEFAULT_MEMORY.budgetMb),
-			chunkFiles: Math.max(1, Number(memory.chunkFiles ?? DEFAULT_MEMORY.chunkFiles)),
-		},
-		progress: s.progress !== false,
-		parts: s.parts === true,
-		minCluster: typeof s.minCluster === "number" ? s.minCluster : DEFAULTS.minCluster,
-		proposeUtils: s.proposeUtils === true,
-		builderLivenessMs: Math.max(1, Number(s.builderLivenessMs ?? DEFAULTS.builderLivenessMs)),
+// What the index was built with: the TOOL'S OWN VERSION, then the options the
+// verdict reads. An upgraded build must never answer from rows an older build
+// wrote, so the version is the fingerprint's first word. The three engine keys
+// come from the RESOLVED rubric, so a merged default and an explicit option that
+// say the same thing fingerprint the same. The SCORING ENGINE'S VERSION is part
+// of it too: the engine lives in another package, so a new arithmetic must make
+// the index rebuild even though this tool's own version did not move.
+const FINGERPRINT_KEYS = ["categories", "confidence", "decision"] as const;
+const fingerprintOf = (o: Options): string => {
+	const engine: Record<string, unknown> = {
+		categories: o.scoring.categories,
+		confidence: o.scoring.confidence,
+		decision: { threshold: o.scoring.threshold },
 	};
+	const picked = Object.fromEntries(FINGERPRINT_KEYS.map((key) => [key, engine[key]]));
+	const rest = {
+		knownDuplicates: o.knownDuplicates,
+		utilsFolder: o.utilsFolder,
+		groupMinMembers: o.groupMinMembers,
+		tsconfig: o.tsconfig,
+		// WHERE the index lives is part of what the index is built with: a user who
+		// moves it (or renames its file) must not be served rows written for another
+		// place. Relative to the root, so a copied cache (CI) still fingerprints the
+		// same.
+		indexPath: path.relative(o.root, o.indexPath),
+		indexFile: o.indexFile,
+	};
+
+	return `${pkg.version}:${RECORD_VERSION}:${SCORING_VERSION}:${digest(JSON.stringify({ ...picked, ...rest }), HASH_CHARS)}:${codeHash()}`;
 };
 
-/** The matcher the pairing asks, wired to the SAME knobs `decide` reads. */
-const signalsOf = (a: Entity, b: Entity, config: Options): { pruned?: boolean; signals?: unknown } =>
-	matchSignals(a, b, {
-		reliability: (config.weights as { evidence?: Record<string, number> }).evidence,
-		limits: config.limits,
-		weights: config.weights,
-		thresholds: config.thresholds,
-	}) as { pruned?: boolean; signals?: unknown };
+// The tool's OWN build output: a rebuilt rule must never answer from rows an older
+// build wrote, so its code is part of the fingerprint the index checks.
+const DIST_DIR = path.resolve(
+	path.dirname(createRequire(__filename).resolve("@md-code/utils-uniqueness/package.json")),
+	"dist",
+);
 
-// What the index was built with: editing a threshold must not leave a stale verdict.
-// `version` is bumped when the SHAPE of a build changes (v3: clusters are built
-// always, are a GROUP only at 3+ members, and no longer gated by `proposeUtils`),
-// so an old index is rebuilt instead of answering with an empty `appClusters`.
-const FINGERPRINT_KEYS = ["weights", "thresholds", "limits", "knownDuplicates", "utilsFolder"];
-const FINGERPRINT_REST = ["tsconfig", "parts", "minCluster", "proposeUtils"];
-const fingerprintOf = (o) => {
-	const keys = [...FINGERPRINT_KEYS, ...FINGERPRINT_REST];
-
-	return digest(JSON.stringify({ version: 3, ...Object.fromEntries(keys.map((key) => [key, o[key]])) }), HASH_CHARS);
-};
+const codeHash = (): string =>
+	hashSnapshot({
+		dirs: [DIST_DIR],
+		exts: DIST_EXTENSIONS,
+		skipDirs: [],
+		walk,
+		platform: process.platform,
+		chars: HASH_CHARS,
+	});
 
 /** The worker that runs the phases lives beside this file, in the build too. */
 const WORKER_URL = new URL("./worker.js", pathToFileURL(__filename));
 
-// ONE CHAIN PER PROCESS, ONE HANDLE BESIDE IT. The rule is called once per file —
-// twice, for the plain and the `-warn` id — so the chain makes every later call
-// free: the first one builds (in the CLI it blocks until the worker signals) and
-// the rest get that same answer. An editor never blocks: the build runs in the
-// background and the file answers "building" until the index is ready.
 type Session = {
 	file: string;
 	handle: ReturnType<typeof store.open>;
@@ -110,7 +102,7 @@ type Session = {
 let session: Session | null = null;
 
 // One handle per process; a caller may have closed the one it got (a test, a worker).
-const openDb = (o) => {
+const openDb = (o: Options) => {
 	if (session !== null && (!session.handle.db.isOpen || session.file !== o.dbFile)) {
 		session.close();
 		session = null;
@@ -142,19 +134,6 @@ const chainOf = (o: Session, options: Options): Chain<unknown> => {
 	return o.chain;
 };
 
-// ═══ THE BUILDER: WHO OWNS THE BUILD, AND IS THAT PROCESS STILL THERE ═══════
-// The index says `building` and the worker writes a heartbeat while it works. A
-// waiter must tell a live builder from one whose process died with the index
-// still marked `building` — a fact, not a clock: the builder's pid, whether that
-// pid is a running process, and the age of its last beat. A dead builder's
-// `building` index will never finish, so the waiter starts its own build; a live
-// one is left alone and waited for.
-//
-// `builderLivenessMs` is a knob, not a limit on the build: it only ages a
-// heartbeat that stopped. A build that is still running keeps writing one, and a
-// builder whose PROCESS is gone is caught at once — the window exists for a pid
-// that a different process has since taken over.
-
 /** One `meta` value of the index database, or null when the key was never written. */
 type Meta = (key: string) => string | null;
 /** The build the index names: which process owns it, and when it last beat. */
@@ -184,11 +163,8 @@ const builderOf = (meta: Meta): Builder | null => {
 };
 
 /** A build whose process is gone, or whose heartbeat stopped, will never finish. */
-const builderAlive = (
-	builder: Builder | null,
-	livenessMs: number = DEFAULTS.builderLivenessMs,
-	now: number = Date.now(),
-): boolean => builder !== null && processAlive(builder.pid) && now - builder.heartbeat <= livenessMs;
+const builderAlive = (builder: Builder | null, livenessMs: number = DEFAULTS.builderLivenessMs, now: number = Date.now()): boolean =>
+	builder !== null && processAlive(builder.pid) && now - builder.heartbeat <= livenessMs;
 
 /** The builder's own claim, written before the first phase: pid, then the beat. */
 const claimBuild = (set: (key: string, value: string) => void): void => {
@@ -200,22 +176,19 @@ const claimBuild = (set: (key: string, value: string) => void): void => {
 const reportedState = (outcome: Outcome<unknown>): EnsureState =>
 	outcome.state === "ready" ? STATE.Ready : outcome.state === "failed" ? STATE.Failed : STATE.Building;
 
-const outcomeOf = (db) => {
+const outcomeOf = (db: ReturnType<typeof store.open>["db"]) => {
 	const state = store.getState(db);
 
 	return state === STATE.Ready || state === STATE.Failed ? { state, db } : { state: STATE.Building, db };
 };
 
-/** The `meta` reader the builder facts come from: one key, one stored value. */
-const metaOf = (db) => (key: string) => store.getMeta(db, key);
+/** The `meta` reader the builder facts come from. */
+const metaOf = (db: ReturnType<typeof store.open>["db"]): Meta => (key: string) => store.getMeta(db, key);
 
-/** Ready / building / failed. In the CLI the chain builds once and this call waits
- * for its worker's signal; outside the CLI the build runs in the background and
- * the answer is "building". A build a LIVING process owns is answered at once; an
- * index left `building` by a builder that is gone is rebuilt by this process. */
-const ensure = (raw) => {
+/** Ready / building / failed. */
+const ensure = (raw: Input | null | undefined) => {
 	const options = resolveOptions(raw);
-	let db;
+	let db: ReturnType<typeof store.open>["db"];
 	try {
 		db = openDb(options);
 	} catch {
@@ -225,13 +198,9 @@ const ensure = (raw) => {
 	if (session === null) return { state: STATE.Failed, db };
 	const state = store.getState(db);
 	const chain = chainOf(session, options);
-	// The index is usable as it stands: ready, nothing queued, built with these options.
 	const fresh = state === STATE.Ready && !store.hasStale(db) && store.getMeta(db, "fingerprint") === fingerprintOf(options);
 	if (!isCliEntry(process.argv[1], ESLINT_SCRIPT)) {
 		if (fresh) return { state: STATE.Ready, db };
-		// A build this process started, or one a living process owns, is the one to
-		// wait for. An index left `building` by a builder that is gone will never
-		// become ready by waiting, so this process builds it itself.
 		const live = builderAlive(builderOf(metaOf(db)), options.builderLivenessMs);
 		if (state === STATE.Building && (chain.state() === "running" || live)) return { state: STATE.Building, db };
 		if (state === STATE.Failed) return { state: STATE.Failed, db };
@@ -239,14 +208,9 @@ const ensure = (raw) => {
 
 		return { state: STATE.Building, db };
 	}
-	// The CLI does not answer from the database on its own: only the worker's diff
-	// knows whether a file was changed or deleted, so the chain always runs and the
-	// worker decides. It is one chain per process, so this is one start, not one per rule.
 	const outcome = chain.run();
 	if (outcome instanceof Promise) return { state: STATE.Failed, db };
 	if (outcome.state === STATE.Failed) {
-		// A worker that never started leaves no trace in the database, so the side
-		// that saw the failure writes it down.
 		if (outcome.message) {
 			try {
 				store.setMeta(openDb(options), "message", outcome.message);
@@ -258,37 +222,33 @@ const ensure = (raw) => {
 		return { state: STATE.Failed, db };
 	}
 
-	// The worker reported the index it left behind: that answer is the rule's, not a
-	// re-mapping of whatever the database happened to say after the wait.
 	return { state: reportedState(outcome), db };
 };
 
-const failureReason = (db) => store.getMeta(db, "message") ?? "";
-const progressOf = (db) => store.getProgress(db);
-// THE FUNNEL: filter → matcher → decision-maker, for the build and the live buffer alike. A
-// declared known-duplicate pair is never reported, but the same function may still duplicate
-// something outside the pair — that must survive.
-const comparePairs = (apps: Entity[], canon: Entity[], config: Options, args: { minCluster?: number } = {}) => {
-	const trashSet = new Set(apps.filter((entity) => isTrash(entity)));
-	const { kept, dropped } = applyFilters(matchPairs(apps, canon, config, signalsOf));
-	const declared = (row) => isKnownDuplicate(row.app.path, row.canon.path, config.knownDuplicates);
-	const deduped = dedupPairs(kept.filter((row) => !declared(row)));
-	const inLayer = (entity) => inUtilsFolder(entity.path, config.utilsFolder);
-	const layerMatches = capSimilarFanout(deduped.filter((row) => inLayer(row.app)));
-	const capped = capSimilarFanout(deduped.filter((row) => !inLayer(row.app)));
-	const { clusters, remaining } = findMissingUtils(capped, { minCluster: args.minCluster ?? config.minCluster });
-	// A GROUP is a grouping of findings and must exist always: `proposeUtils` only
-	// adds its extra proposal (the trash clusters), it never gates the grouping.
-	const paired = splitTrashClusters(clusterAppPairs(matchAppPairs(apps, config, trashSet, signalsOf)));
-	const trashClusters = config.proposeUtils ? mergeClusters([...paired.trash, ...collectTrashClusters(apps)]) : [];
+const failureReason = (db: ReturnType<typeof store.open>["db"]): string => store.getMeta(db, "message") ?? "";
+const progressOf = (db: ReturnType<typeof store.open>["db"]) => store.getProgress(db);
 
-	return { remaining, layerMatches, appClusters: paired.keep, trashClusters, dropped, missingClusters: clusters };
+// THE FUNNEL: filter → verdict, for the build and the live buffer alike. A declared
+// known-duplicate pair is never reported; the same function may still duplicate
+// something outside the pair — that must survive.
+const comparePairs = (apps: Entity[], canon: Entity[], config: Options) => {
+	const { kept, dropped } = applyFilters(matchPairs(apps, canon, config, signalsOf));
+	const declared = (row: Match) => isKnownDuplicate(row.app.path, row.canon.path, config.knownDuplicates);
+	const deduped = dedupPairs(kept.filter((row) => !declared(row)));
+	const inLayer = (entity: Entity) => inUtilsFolder(entity.path, config.utilsFolder);
+
+	return {
+		remaining: deduped.filter((row) => !inLayer(row.app)),
+		layerMatches: deduped.filter((row) => inLayer(row.app)),
+		dropped,
+	};
 };
 
-const findingsFor = (db, rel) => store.findingsFor(db, rel).map((row) => descriptorOf(row));
+/** The findings already stored for one file, as the rule prints them. */
+const findingsFor = (db: ReturnType<typeof store.open>["db"], rel: string) => store.findingsFor(db, rel).map((row) => descriptorOf(row));
 
 // WHAT IS ON SCREEN: the buffer against the stored entities, through the same funnel.
-const findingsLive = (raw, db, rel, text) => {
+const findingsLive = (raw: Input | null | undefined, db: ReturnType<typeof store.open>["db"], rel: string, text: string) => {
 	const options = resolveOptions(raw);
 	const live = entityRecords(path.resolve(options.root, rel), rel, options, text);
 	const pool = corpusOf(store.entitiesOf(db, store.allFacts(db).map((row) => row.path)), rel);
@@ -297,4 +257,5 @@ const findingsLive = (raw, db, rel, text) => {
 	return rows.filter((row) => row.path === rel).map((row) => descriptorOf(row));
 };
 
-export { claimBuild, comparePairs, ensure, entityRecords, failureReason, findingsFor, findingsLive, fingerprintOf, openDb, progressOf, resolveOptions, type Options };
+export { claimBuild, comparePairs, ensure, entityRecords, failureReason, findingsFor, findingsLive, fingerprintOf, openDb, progressOf };
+export { resolveOptions, type Options } from "./options";

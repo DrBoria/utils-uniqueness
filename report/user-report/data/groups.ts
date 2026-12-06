@@ -29,7 +29,7 @@ const memberOf = (finding) => ({
 	name: finding.left?.name ?? finding.right?.name ?? "—",
 	path: finding.left?.path ?? finding.right?.path ?? null,
 	line: finding.left?.line ?? finding.right?.line ?? null,
-	confidence: finding.confidence,
+	score: finding.score,
 	tier: finding.tier,
 	side: finding.left?.side ?? SIDE.App,
 });
@@ -89,7 +89,7 @@ const buildGroups = (findings) => {
 				name: m.name,
 				path: m.path,
 				line: m.line,
-				confidence: m.confidence,
+				score: m.score,
 				tier: TIER.Warn,
 				side: SIDE.App,
 			})),
@@ -98,22 +98,28 @@ const buildGroups = (findings) => {
 	}
 
 	const list = [...groups.values()].map((group) => {
-		const confidences = group.members.map((m) => m.confidence).filter((c) => Number.isFinite(c));
+		const scores = group.members.map((m) => m.score).filter((c) => Number.isFinite(c));
 
 		// Derived numbers are part of the row, computed once here rather than
 		// written back onto the accumulator: a pure function returns its value.
 		return {
 			...group,
-			count: group.members.length,
-			maxConfidence: confidences.length ? Math.max(...confidences) : null,
-			minConfidence: confidences.length ? Math.min(...confidences) : null,
+			// Owners, not findings: one canonical plus every finding that matched it.
+			count: group.members.length + (group.canonical ? 1 : 0),
+			maxScore: scores.length ? Math.max(...scores) : null,
+			minScore: scores.length ? Math.min(...scores) : null,
 			duplicates: group.members.filter((m) => m.tier === TIER.Error).length,
 		};
 	});
 
-	return list.sort(
-		(a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name),
-	);
+	// A group is the same duplicate shape in three or more owners (one canonical
+	// plus at least two duplicates). Two owners are a pair, not a group.
+	return list
+		.filter((group) => group.count >= 3)
+		.sort(
+			(a, b) =>
+				b.count - a.count || (b.minScore ?? 0) - (a.minScore ?? 0) || a.name.localeCompare(b.name),
+		);
 };
 
 export { buildGroups, groupKey };

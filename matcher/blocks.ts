@@ -17,7 +17,7 @@
 // worth more (`FLOW_RARITY`), so two `try` blocks outrank five `call`s.
 
 import { signatureOf } from "@md-code/utils-uniqueness/normalize/subtree";
-import { alignForms, alignWeighed, formOf, weightOf } from "./align";
+import { alignWeighed, formOf, weightOf } from "./align";
 import { STATEMENT_KINDS } from "@md-code/utils-uniqueness/constants";
 
 const walk = (node, at) => {
@@ -146,6 +146,10 @@ const matchBlocks = (leftTree, rightTree) => {
 	// though they are not blocks of their own.
 	const leftMatched = new Set();
 	const rightMatched = new Set();
+	// WHICH LEFT NODE corresponds to WHICH RIGHT NODE: the named leaves of the ast
+	// group are compared through this map, so a leaf is paired exactly when the
+	// alignment paired the node it sits in.
+	const pairs = new Map();
 	const blocks = [];
 	let matched = 0;
 	let matchedMass = 0;
@@ -155,7 +159,7 @@ const matchBlocks = (leftTree, rightTree) => {
 	// empty correspondence — the same shape a real match returns, with no blocks. Both
 	// the score (matchAst) and the report (ast/model) read this; neither may crash on it.
 	if (!leftTree || !rightTree) {
-		return { blocks, unmatchedBlocks: [], leftBlock, rightBlock, leftMatched, rightMatched, matched, matchedMass };
+		return { blocks, unmatchedBlocks: [], pairs, leftBlock, rightBlock, leftMatched, rightMatched, matched, matchedMass };
 	}
 
 	// A pre-order signature per node, computed once: the price of the identical-subtree
@@ -190,6 +194,7 @@ const matchBlocks = (leftTree, rightTree) => {
 		matchedMass += weightOf(left);
 		leftMatched.add(left);
 		rightMatched.add(right);
+		pairs.set(left, right);
 		let block = null;
 		if (isPiece(left)) {
 			block = {
@@ -267,6 +272,7 @@ const matchBlocks = (leftTree, rightTree) => {
 	}
 
 	return {
+		pairs,
 		blocks: blocks.map((block) => {
 			const total = Math.max(block.size.left, block.size.right);
 

@@ -24,17 +24,7 @@
 structure 1.00, **ast 0.90**, controlFlow 1.00); сильнейший признак пары — `ast`
 (вес 0.35 против 0.30 у structure и 0.25 у controlFlow).
 
-Ожидание: четыре строки `groupOfDuplicates` (по одной на файл, строка 1) и одна группа
-`a.ts+b.ts+c.ts+d.ts` (`findings` и `groups` в `expected.json`).
-
-Группа: при `proposeUtils: true` каталог хранит ровно один кластер
-`a.ts#publishFindChange + b.ts#publishReplaceChange + c.ts#publishIncludeChange + d.ts#publishExcludeChange`
-(confidence 0.91). Раннер `tests/references.test.ts` опции правилу не передаёт, поэтому
-`proposeUtils` в нём по умолчанию `false` и `appClusters` в каталоге листа пуст — как и у
-соседних листов `groupOfDuplicates`: половину ожидания про группу движок в этом прогоне не
-выполняет. Парами лист согласен с ожиданием, строк отчёта utils-правило под ESLint не печатает
-(`tests/references.test.ts` их и не читает), поэтому лист остаётся красным — это известный
-разрыв движка, а не повод менять лист.
-
-Прогон листа правилом: шесть пар `duplicate` (0.91, максимальный признак `ast`); кластер из
-четырёх файлов есть в каталоге при `proposeUtils: true`.
+Expectation: ONE finding at `a.ts:1` — one `groupOfDuplicates` message whose text lists
+`publishReplaceChange` (`b.ts:1`), `publishIncludeChange` (`c.ts:1`) and
+`publishExcludeChange` (`d.ts:1`). The six pairs inside the group are not findings of
+their own.
