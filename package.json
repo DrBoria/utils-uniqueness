@@ -1,6 +1,6 @@
 {
   "name": "@md-code/utils-uniqueness",
-  "version": "0.3.3",
+  "version": "0.3.6",
   "private": false,
   "description": "ESLint rule that finds duplicate utility functions by comparing signature, structure, AST and control flow against a canonical utils folder.",
   "license": "Apache-2.0",
@@ -47,6 +47,7 @@
     "./*.js": "./dist/*.js"
   },
   "dependencies": {
+    "@md-code/sections": "workspace:^",
     "@md-code/utils": "workspace:^",
     "minimatch": "^9.0.4",
     "remeda": "^2.50.0",
@@ -64,14 +65,12 @@
     "prepublishOnly": "npm run build && vitest run --no-file-parallelism"
   },
   "peerDependencies": {
-    "eslint": ">=8.40.0",
-    "@md-code/sections": "workspace:^"
+    "eslint": ">=8.40.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.1.0",
     "@eslint/js": "^9.9.1",
     "@md-code/components": "workspace:^",
-    "@md-code/sections": "workspace:^",
     "@md-code/styles": "workspace:^",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
@@ -91,10 +90,5 @@
   },
   "publishConfig": {
     "access": "public"
-  },
-  "peerDependenciesMeta": {
-    "@md-code/sections": {
-      "optional": true
-    }
   }
 }

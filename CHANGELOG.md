@@ -5,7 +5,19 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.6] - 2026-12-06
+
+### Fixed
+
+- Republished after `0.3.5` got stuck in the npm staged-publish queue (`E409 Cannot publish over previously staged version "0.3.5"`); no code change versus 0.3.5.
+
+## [0.3.5] - 2026-12-06
+
+### Fixed
+
+- `@md-code/sections` is a real dependency, not an optional peer. The report data layer (`report/user-report/data/{collect,lanes/*}.js`) requires `@md-code/sections/code-diff/model` at runtime whenever `overviewPath` is set, but the package declared it as an optional peer: pnpm did not install it and ESLint died with `MODULE_NOT_FOUND` on a clean consumer install.
+
+## [0.3.4] - 2026-12-06
 
 ### Changed
 
