@@ -1,6 +1,6 @@
 {
   "name": "@md-code/utils-uniqueness",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": false,
   "description": "ESLint rule that finds duplicate utility functions by comparing signature, structure, AST and control flow against a canonical utils folder.",
   "license": "Apache-2.0",
@@ -65,7 +65,7 @@
     "prepublishOnly": "npm run build && vitest run --no-file-parallelism"
   },
   "peerDependencies": {
-    "eslint": ">=8.40.0"
+    "eslint": ">=9.30.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.1.0",
