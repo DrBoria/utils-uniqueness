@@ -11,11 +11,10 @@
 // A page that cannot be rendered is ONE sentence on stderr: the lint result is
 // the rule's job, the page is a courtesy.
 
-import * as fs from "node:fs";
 import { createRequire } from "node:module";
-import * as path from "node:path";
 
-import { ensureDir } from "@md-code/utils/fs";
+import { pageWriterOf, writeOverview } from "@md-code/eslint-plugin/report";
+import { getBundle } from "./user-report/build/bundle";
 
 import type { Match } from "@md-code/utils-uniqueness/decision-maker";
 
@@ -46,7 +45,6 @@ type ReportResult = {
 
 type Layer = {
 	collectOverviewData: (input: Record<string, unknown>) => unknown;
-	writeOverview: (data: unknown, file: string) => void;
 };
 
 const loadLayer = (): Layer => {
@@ -77,29 +75,24 @@ const pageDataOf = (config: ReportConfig, result: ReportResult) => ({
 	parts: result.parts,
 });
 
-/** The page, when a path is configured: collected, rendered and moved into place.
- *  A failure leaves no page and no console line: the rule's streams carry
- *  ESLint's output only. */
+/**
+ * The page, when a path is configured: collected, rendered and moved into place
+ *  by the one page writer every md-code rule uses. A page that cannot be written
+ *  is one sentence on stderr — the lint result is still the rule's own.
+ */
 const writePage = (config: ReportConfig, result: ReportResult): string | null => {
 	if (!config.overviewPath) return null;
-	try {
-		const layer = loadLayer();
-		const data = layer.collectOverviewData({
-			comp: pageDataOf(config, result),
-			repoRoot: config.root,
-			config: { utilsFolder: result.layerFolders, overviewPath: config.overviewPath },
-			// There is no catalog any more, and the page must not name one.
-			catalogPath: null,
-		});
-		ensureDir(path.dirname(config.overviewPath));
-		const tmp = `${config.overviewPath}.tmp`;
-		layer.writeOverview(data, tmp);
-		fs.renameSync(tmp, config.overviewPath);
+	const layer = loadLayer();
+	const data = layer.collectOverviewData({
+		comp: pageDataOf(config, result),
+		repoRoot: config.root,
+		config: { utilsFolder: result.layerFolders, overviewPath: config.overviewPath },
+		// There is no catalog any more, and the page must not name one.
+		catalogPath: null,
+	});
+	const bundle = getBundle();
 
-		return config.overviewPath;
-	} catch {
-		return null;
-	}
+	return writeOverview(config.overviewPath, pageWriterOf({ bundle, title: `Utils uniqueness — ${String((data as { meta?: { repoName?: unknown } }).meta?.repoName ?? "")}`, payloadId: "utils-data" }), data);
 };
 
 /** What one run wrote: the page, or nothing. */

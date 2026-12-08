@@ -29,7 +29,6 @@
 		"index.ts",
 		"rule.ts",
 		"config/**/*.ts",
-		"scope/**/*.ts",
 		"index/**/*.ts",
 		"matcher/**/*.ts",
 		"normalize/**/*.ts",

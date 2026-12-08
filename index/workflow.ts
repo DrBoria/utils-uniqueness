@@ -191,8 +191,8 @@ const ensure = (raw: Input | null | undefined) => {
 	let db: ReturnType<typeof store.open>["db"];
 	try {
 		db = openDb(options);
-	} catch {
-		return { state: STATE.Failed, db: null };
+	} catch (error) {
+		return { state: STATE.Failed, db: null, message: error instanceof Error ? error.message : String(error) };
 	}
 	if (inWorkerThread()) return outcomeOf(db);
 	if (session === null) return { state: STATE.Failed, db };

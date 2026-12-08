@@ -6,7 +6,7 @@
 // so the index and the rule classify a file the same way.
 //
 // Which files are read is NOT decided here: the index is exactly what ESLint lints
-// for this rule (`scope/` — one `lintFiles` call, nothing else).
+// for this rule (`@md-code/eslint-plugin/scope` — one `lintFiles` call, nothing else).
 
 import * as path from "node:path";
 

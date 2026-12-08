@@ -5,6 +5,7 @@ import { Project, ts } from "ts-morph";
 import { columnAt, siteOf } from "@md-code/utils-uniqueness/normalize/node-position";
 import { MIN_PART_STATEMENTS } from "@md-code/utils-uniqueness/config/defaults";
 import { callUsageOf, jsxUsageOf } from "@md-code/utils-uniqueness/entities/tree/usage";
+import { withAliases } from "@md-code/utils/import-graph";
 
 // ---------------------------------------------------------------------------
 // Function discovery — EVERY function: top-level, nested, callbacks, and
@@ -25,6 +26,9 @@ import { callUsageOf, jsxUsageOf } from "@md-code/utils-uniqueness/entities/tree
 let project = null;
 let projectConfig = null;
 let explicitConfig = null;
+// The aliases the project declares outside TypeScript, and the root their locations are spelled against.
+let aliasList = [];
+let aliasRoot = process.cwd();
 let fileCache = new Map();
 // How many source files the project held when a file was first asked for: everything
 // the parse adds to the program (the targets a re-export hop reads, a `.d.ts` the
@@ -35,6 +39,17 @@ const setTsConfig = (configPath) => {
 	const next = configPath ? path.resolve(configPath) : null;
 	if (next === explicitConfig) return;
 	explicitConfig = next;
+	project = null;
+	fileCache = new Map();
+	fileBaselines = new Map();
+};
+
+// The aliases a project without a tsconfig resolves through, and the root they are spelled against.
+const setAliases = (aliases, root) => {
+	const next = Array.isArray(aliases) ? aliases : [];
+	if (JSON.stringify(next) === JSON.stringify(aliasList) && root === aliasRoot) return;
+	aliasList = next;
+	aliasRoot = root;
 	project = null;
 	fileCache = new Map();
 	fileBaselines = new Map();
@@ -87,6 +102,7 @@ const projectFor = (fileAbs) => {
 	// checking such a file crashes the bundled compiler deep inside contextual
 	// typing (`getCheckFlags` on an undefined symbol) — the whole build dies on
 	// one CJS script. The project still parses them; it just does not check them.
+	// No tsconfig: the aliases are the only paths the program has; with a config, the config is the answer.
 	project = config
 		? new Project({
 				tsConfigFilePath: config,
@@ -96,7 +112,7 @@ const projectFor = (fileAbs) => {
 			})
 		: new Project({
 				useInMemoryFileSystem: false,
-				compilerOptions: { target: ts.ScriptTarget.ES2022, allowJs: true, checkJs: false },
+				compilerOptions: withAliases({ target: ts.ScriptTarget.ES2022, allowJs: true, checkJs: false }, aliasList, aliasRoot),
 			});
 	if (config) {
 		for (const ambient of ambientFilesOf(config)) project.addSourceFileAtPathIfExists(ambient);
@@ -1435,6 +1451,7 @@ export {
 	releaseFile,
 	setLiveSource,
 	setTsConfig,
+	setAliases,
 	releaseProject,
 	tsConfigFor,
 	functionName,

@@ -226,7 +226,7 @@ messages, and the file, line and score of a row are those of its message.
 | Path                       | What it holds                                                                    |
 | -------------------------- | -------------------------------------------------------------------------------- |
 | `index.ts`                 | the plugin barrel: `plugin`, `rule`, `rules`                                     |
-| `rule.ts`                  | the ESLint rule: `schema`, `defaultOptions`, `messages`, `create`                |
+| `rule.ts`                  | what this rule hands to the shared shell: the finding ids, how the options resolve, what the index answers for a file (`createRule` builds the ESLint rule) |
 | `config/defaults.ts`       | `DEFAULTS` and `SCHEMA` built from them; the evidence rubric                     |
 | `config/paths.ts`          | the canonical folders, the layers, the `knownDuplicates` matcher                  |
 | `constants.ts`             | the vocabulary: rule id, categories, rules, kinds, states                         |

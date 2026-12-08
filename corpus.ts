@@ -7,7 +7,7 @@
 //
 // WHICH files the index reads is not an option of this tool: it is what ESLint
 // lints for the rule. `scopeOfBuild` asks the linter ONCE per build and hands the
-// same list down, so the canon folders never re-list the project (see `scope/`).
+// same list down, so the canon folders never re-list the project (see `@md-code/eslint-plugin/scope`).
 
 import * as path from "node:path";
 
@@ -15,10 +15,10 @@ import { RULE_ID } from "@md-code/utils-uniqueness/constants";
 
 import { buildCandidate } from "@md-code/utils-uniqueness/normalize/candidate";
 import { parseFunctions, releaseFile, releaseProject, setLiveSource, tsConfigFor } from "@md-code/utils-uniqueness/playgrounds/typescript";
-import { lintedFiles, scopeOf } from "@md-code/utils-uniqueness/scope/index";
+import { lintedFiles, scopeOf } from "@md-code/eslint-plugin/scope";
 import type { Options } from "@md-code/utils-uniqueness/index/workflow";
 
-// THE SCOPE IS THE LINTER'S ANSWER. `scope/` holds the whole policy: one
+// THE SCOPE IS THE LINTER'S ANSWER. `@md-code/eslint-plugin/scope` holds the whole policy: one
 // `lintFiles` for the project, one `calculateConfigForFile` per linted file, and
 // nothing else. This module only turns that list into the manifest's shape.
 

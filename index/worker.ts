@@ -15,7 +15,7 @@ import { inUtilsFolder } from "@md-code/utils-uniqueness/config/paths";
 import { DEFAULT_SEVERITY, DEFAULTS } from "@md-code/utils-uniqueness/config/defaults";
 import { HASH_CHARS, KIND, PHASE, RECORD_VERSION, STATE, TOOL, recordVersionOf } from "@md-code/utils-uniqueness/constants";
 import { corpusOf, featureRowsOf, groupByTsConfig, scopeOfBuild } from "@md-code/utils-uniqueness/corpus";
-import { folderEntriesOf } from "@md-code/utils-uniqueness/scope/index";
+import { folderEntriesOf } from "@md-code/eslint-plugin/scope";
 import { RULE_ID, findingsOf } from "@md-code/utils-uniqueness/findings";
 import { groupConnectionsOf, groupMessageOf, linksOfAnalysis } from "@md-code/utils-uniqueness/report/group-message";
 import { planGroup } from "@md-code/utils-uniqueness/report/user-report/data/group-plan";
@@ -23,12 +23,14 @@ import type { GroupPlan, PlanFinding } from "@md-code/utils-uniqueness/report/us
 import { canonNamesNoFile } from "@md-code/utils-uniqueness/report/notices";
 import { analyze } from "@md-code/utils-uniqueness/report/matchers/index";
 import { writeReport } from "@md-code/utils-uniqueness/report/write";
-import { chunkRanges } from "@md-code/utils/parallelism";
-import { heapBudget, memoryWatch } from "@md-code/utils/process";
+import { ensureGraph, planBatchesFor } from "@md-code/utils/import-graph";
+import { setAliases, setTsConfig } from "@md-code/utils-uniqueness/playgrounds/typescript";
+import { memoryWatch } from "@md-code/utils/process";
 import { readSource } from "@md-code/utils/fs";
 import { digest } from "@md-code/utils/hash/node";
 import { stmt, tx } from "@md-code/utils/index";
 import { inWorkerThread, workerEntry } from "@md-code/utils/chain/node";
+import { createProgress } from "@md-code/eslint-plugin/progress";
 import {
 	allFacts,
 	clearFindings,
@@ -129,7 +131,6 @@ const runPhases = async (db: Db, options: Options, beat: Beat): Promise<unknown>
 	beat(0, 0, PHASE.Scope);
 	// The shared watchdog measures; the sentence a crossed step is reported in is
 	// this tool's own.
-	const budgetMb = heapBudget(options.memory.budgetMb);
 	const watch = memoryWatch(options.memory.budgetMb, DEFAULTS.memoryWatchSteps);
 	const noteMemory = (_phase: string): void => {
 		for (const _step of watch.note()) {
@@ -190,34 +191,50 @@ const runPhases = async (db: Db, options: Options, beat: Beat): Promise<unknown>
 		setProgress(db, { stage: PHASE.Normalize, done: 0, total: todo.length });
 		beat(0, todo.length, PHASE.Normalize);
 		let done = 0;
-		// Files that share a tsconfig are parsed together: a project switch throws the
-		// ts-morph project away, so alternating configs would re-read both programs.
-		for (const group of groupByTsConfig(entries.filter((entry) => stale.has(entry.rel)))) {
-			for (const range of chunkRanges(group.length, options.memory.chunkFiles)) {
-				const slice = group.slice(range.from, range.to);
-				// One transaction per chunk: a crash loses the chunk, the files stay stale.
-				tx(db, () => {
-					for (const { rel } of slice) {
-						const abs = path.resolve(options.root, rel);
-						const source = readSource(abs);
-						if (!source) {
-							dropFacts(db, [rel]);
-							continue;
+		// THE BATCHES ARE ISLANDS OF THE SHARED IMPORT GRAPH: files that import one
+		// another are parsed together, leaves first; the batch is the one the config
+		// names (`memory.chunkFiles`), about 50.
+		// The config the rule was given is the config every file resolves under, and the aliases of a project without a tsconfig.
+		setTsConfig(options.tsconfig);
+		setAliases(options.aliases, options.root);
+		const graph = ensureGraph({ file: path.join(options.indexDir, "..", "shared", "imports.sqlite"), root: options.root, files: entries.map((entry) => path.resolve(options.root, entry.rel)), tsconfig: options.tsconfig, aliases: options.aliases });
+		// The tsconfig grouping is kept: a project switch throws the ts-morph project away,
+		// so files of one config are parsed together — each group in its OWN island batches,
+		// planned from that group's files while the graph is still open.
+		try {
+			for (const group of groupByTsConfig(entries.filter((entry) => stale.has(entry.rel)))) {
+				const inGroup = new Set(group.map((entry) => entry.rel));
+				const slices: string[][] = planBatchesFor(graph, group.map((entry) => entry.rel), Math.max(1, options.memory.chunkFiles)).flatMap((island) => island.parts);
+				// A file the graph does not know (it could not be read) is still parsed: its own batch.
+				const planned = new Set(slices.flat());
+				for (const rel of inGroup) if (!planned.has(rel)) slices.push([rel]);
+				for (const slice of slices) {
+					// One transaction per chunk: a crash loses the chunk, the files stay stale.
+					tx(db, () => {
+						for (const rel of slice) {
+							const abs = path.resolve(options.root, rel);
+							const source = readSource(abs);
+							if (!source) {
+								dropFacts(db, [rel]);
+								continue;
+							}
+							const entities = entityRecords(abs, rel, options, source.text);
+							const blob = JSON.stringify(entities);
+							const mtimeMs = Math.round(source.mtimeMs);
+							putFacts(db, [{ path: rel, mtimeMs, size: source.size, fingerprint: digest(blob, HASH_CHARS), blob }]);
+							putFeatures(db, rel, featureRowsOf(rel, entities));
 						}
-						const entities = entityRecords(abs, rel, options, source.text);
-						const blob = JSON.stringify(entities);
-						const mtimeMs = Math.round(source.mtimeMs);
-						putFacts(db, [{ path: rel, mtimeMs, size: source.size, fingerprint: digest(blob, HASH_CHARS), blob }]);
-						putFeatures(db, rel, featureRowsOf(rel, entities));
-					}
-					clearStale(db, slice.map(({ rel }) => rel));
-				});
-				done += slice.length;
-				setHeartbeat(db, Date.now());
-				setProgress(db, { stage: PHASE.Normalize, done, total: todo.length });
-				beat(done, todo.length, PHASE.Normalize);
-				noteMemory(PHASE.Normalize);
+						clearStale(db, slice);
+					});
+					done += slice.length;
+					setHeartbeat(db, Date.now());
+					setProgress(db, { stage: PHASE.Normalize, done, total: todo.length });
+					beat(done, todo.length, PHASE.Normalize);
+					noteMemory(PHASE.Normalize);
+				}
 			}
+		} finally {
+			graph.close();
 		}
 
 		setProgress(db, { stage: PHASE.Compare, done: 0, total: 1 });
@@ -378,7 +395,20 @@ const build = async (raw: unknown, beat: Beat): Promise<unknown> => {
 	const options = optionsFromJson(raw);
 
 	// The same handle the rule uses, so the reader does not reopen (or discover a closed) db.
-	return runPhases(openDb(options), options, beat);
+	// THE COLD BUILD SAYS IT RUNS: one line on stderr while there is something
+	// to build (`progress: false` turns it off); closed when the build is over,
+	// whether it ended well or threw.
+	const progress = createProgress({ tool: TOOL, enabled: options.progress !== false });
+	const beating = (done: number, total: number, stage: string): void => {
+		progress({ stage, done, total });
+		beat(done, total, stage);
+	};
+
+	try {
+		return await runPhases(openDb(options), options, beating);
+	} finally {
+		progress.end();
+	}
 };
 
 // Only inside a `node:worker_threads` worker: importing this module from a

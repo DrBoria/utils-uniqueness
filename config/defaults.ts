@@ -13,7 +13,8 @@
 
 import { checkConfig } from "@md-code/utils/evidence/scoring";
 import type { CategoryConf, ConfidenceConf, ScoringConfig } from "@md-code/utils/evidence/scoring";
-
+import type { ImportAlias } from "@md-code/utils/import-graph";
+import { mergeInto, schemaFor } from "@md-code/eslint-plugin/options";
 import { CATEGORY, TOOL, VOCABULARY } from "@md-code/utils-uniqueness/constants";
 
 // ═══ 1. Scan and report tunables ════════════════════════════════════════════
@@ -145,7 +146,7 @@ const DEFAULTS = Object.freeze({
 	// reverse.
 	utilsFolder: Object.freeze([]) as readonly string[],
 	// Which files are looked at is not a key here: the index reads exactly the
-	// files ESLint lints for this rule. See `scope/` → `lintedFiles` / `scopeOf`.
+	// files ESLint lints for this rule. See `@md-code/eslint-plugin/scope` → `lintedFiles` / `scopeOf`.
 	// Pairs that must never be reported (`src/a.ts#parse=>src/b.ts#parse`).
 	knownDuplicates: Object.freeze([]) as readonly string[],
 	// How many members make a group of duplicates: two owners are an ordinary
@@ -153,6 +154,9 @@ const DEFAULTS = Object.freeze({
 	groupMinMembers: 3 as number,
 	// The tsconfig the parser resolves aliases through; `null` = ts-morph's default.
 	tsconfig: null as string | null,
+	// Import aliases the project declares outside TypeScript (Biome's): `{ name, location }`,
+	// where `name` is the bare import and `location` the folder with its barrel.
+	aliases: Object.freeze([]) as readonly ImportAlias[],
 	// The index folder (relative to the linted root) and the file name inside it.
 	indexPath: `node_modules/.cache/md-code/${TOOL}` as string,
 	indexFile: "utils.sqlite" as string,
@@ -182,6 +186,7 @@ type UtilsUniquenessOptions = Partial<{
 	knownDuplicates: readonly string[];
 	groupMinMembers: number;
 	tsconfig: string | null;
+	aliases: readonly ImportAlias[];
 	indexPath: string;
 	indexFile: string;
 	bundleFile: string;
@@ -193,63 +198,18 @@ type UtilsUniquenessOptions = Partial<{
 	builderLivenessMs: number;
 }>;
 
-// A JSON-Schema for one default. The value decides the shape: `null` means "path
-// or nothing", an array means "list" (of what its items are), a number means
-// "number". Every nested object forbids unknown keys.
-const schemaOf = (value: unknown): Record<string, unknown> => {
-	if (value === null) return { type: ["string", "null"] };
-	if (Array.isArray(value)) {
-		return { type: "array", items: value.length === 0 ? { type: "string" } : schemaOf(value[0]) };
-	}
-	switch (typeof value) {
-		case "boolean":
-			return { type: "boolean" };
-		case "number":
-			return { type: "number" };
-		case "object": {
-			const fields = Object.entries(value as Record<string, unknown>);
-			const properties = Object.fromEntries(fields.map(([key, nested]) => [key, schemaOf(nested)]));
+// The shared module derives one closed schema from the option tree. One key of
+// this rule is wider than its default: `overviewPath` is `false` (no page) or
+// the file to write.
+const SPECIAL_SHAPES: Readonly<Record<string, Record<string, unknown>>> = Object.freeze({
+	overviewPath: { type: ["boolean", "string"] },
+	aliases: {
+		type: "array",
+		items: { type: "object", properties: { name: { type: "string" }, location: { type: "string" } }, required: ["name", "location"], additionalProperties: false },
+	},
+});
 
-			return { type: "object", properties, additionalProperties: false };
-		}
-		default:
-			return { type: typeof value };
-	}
-};
-
-// A boolean default can also be a PATH: `overviewPath` is `false` (no page) or the
-// file to write, so its schema has to accept both.
-const PATH_OR_SWITCH = new Set(["overviewPath"]);
-
-const properties = Object.fromEntries(
-	Object.entries(DEFAULTS).map(([key, value]) => [key, PATH_OR_SWITCH.has(key) ? { type: ["boolean", "string"] } : schemaOf(value)]),
-);
-
-const SCHEMA = Object.freeze({ type: "object", properties, additionalProperties: false });
-
-/** A plain object: the shape a caller writes an override with. */
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const prototype: unknown = Object.getPrototypeOf(value);
-
-	return prototype === Object.prototype || prototype === null;
-};
-
-/**
- * `override` merged over `base` key by key at EVERY depth: one rule weight or one
- * confidence number is enough to override, the rest of the nested object survives.
- * A non-object (an array included) replaces the base value, `undefined` is skipped.
- */
-const mergeInto = (base: unknown, override: unknown): unknown => {
-	if (!isPlainRecord(base) || !isPlainRecord(override)) return override === undefined ? base : override;
-	const merged: Record<string, unknown> = { ...base };
-	for (const [key, value] of Object.entries(override)) {
-		if (value === undefined) continue;
-		merged[key] = isPlainRecord(value) ? mergeInto(base[key], value) : value;
-	}
-
-	return merged;
-};
+const SCHEMA = schemaFor(DEFAULTS, { shapes: SPECIAL_SHAPES });
 
 /**
  * Merge a caller's options over the defaults (a key left `undefined` is a

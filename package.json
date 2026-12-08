@@ -49,6 +49,7 @@
   "dependencies": {
     "@md-code/sections": "workspace:^",
     "@md-code/utils": "workspace:^",
+    "@md-code/eslint-plugin": "workspace:^",
     "minimatch": "^9.0.4",
     "remeda": "^2.50.0",
     "ts-morph": "^24.0.0"

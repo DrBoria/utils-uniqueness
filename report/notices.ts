@@ -9,6 +9,8 @@
 
 import { render } from "./errorTypes/codes";
 import { CODE } from "@md-code/utils-uniqueness/constants";
+// The sentences about the index itself are the shared shell's — the same in every rule.
+export { canonNamesNoFile, indexBuildFailed, indexBuilding, indexMisconfigured } from "@md-code/eslint-plugin";
 
 const NOTICES = [];
 
@@ -35,24 +37,6 @@ const noticed = (fn, message) => {
 
 const takeNotices = () => NOTICES.splice(0, NOTICES.length);
 
-// --- the index is not ready, and why ----------------------------------------
-// The rule reports one of these instead of findings: an index that is still being
-// built is not an empty workspace, and saying nothing would read as "clean".
-const indexBuilding = (progress?: { done?: number; total?: number } | null): string =>
-	progress && (progress.total ?? 0) > 0 ? `index is being built — ${progress.done} of ${progress.total}` : "index is being built";
-
-const indexBuildFailed = (reason?: string | null): string =>
-	`index build failed — ${reason || "see the eslint output"}; this file is not checked until it is built`;
-
-const indexMisconfigured = (problem: string, tool: string): string =>
-	`${tool}: the index is not usable — ${problem}; this file is not checked until it is rebuilt`;
-
-// A canon folder that names no file at all: the compare would filter the corpus to
-// nothing and the run would read as a clean workspace. ESLint decides what a
-// folder holds, so the sentence names the config that answered "nothing".
-const canonNamesNoFile = (folders: readonly string[], option: string): string =>
-	`${option} names no file ESLint would lint: ${folders.join(", ")} — the ESLint config that applies to it lists nothing; fix that config or the folder`;
-
 const peekNotices = () => [...NOTICES];
 
 const resetNotices = () => {
@@ -60,10 +44,6 @@ const resetNotices = () => {
 };
 
 export {
-	canonNamesNoFile,
-	indexBuildFailed,
-	indexBuilding,
-	indexMisconfigured,
 	notice,
 	noticed,
 	peekNotices,
