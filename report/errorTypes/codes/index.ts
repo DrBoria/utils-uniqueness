@@ -38,6 +38,7 @@ const CODES = {
 	// ── Filters: why a pair was dismissed ───────────────────────────────────
 	[CODE.Composition]: { kind: null, sentence: (p) => fill(PHRASES.filterComposition, p) },
 	[CODE.CompositionReverse]: { kind: null, sentence: (p) => fill(PHRASES.filterCompositionReverse, p) },
+	[CODE.SharedUsage]: { kind: null, sentence: (p) => fill(PHRASES.filterSharedUsage, p) },
 	[CODE.TrivialBody]: { kind: null, sentence: (p) => fill(PHRASES.filterTrivialBody, p) },
 	[CODE.AnonymousBody]: { kind: null, sentence: (p) => fill(PHRASES.filterAnonymous, p) },
 

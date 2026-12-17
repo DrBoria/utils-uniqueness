@@ -22,30 +22,16 @@
 import { CATEGORY, RULE, EVIDENCE_STATE, baseKind, flowRarity, isInterchangeable } from "@md-code/utils-uniqueness/constants";
 import type { Observation } from "@md-code/utils/evidence/scoring";
 
-/** One step of a body: its key (`var:const`, `call`), where it is written, and the declaration it names. */
-interface Step {
-	kind: string;
-	line?: number | null;
-	column?: number | null;
-	/** The declaration the step's node names, when it names one: a usage, not a copy. */
-	usage?: string | null;
-}
-
+/** The ordered control-flow steps one side carries, as the form names them. */
 interface FlowLike {
-	controlFlow?: { sequence?: string[]; sequenceSites?: Step[] };
+	readonly steps?: readonly string[];
 }
 
-/** The steps of one side in ROW order — the list the report numbers. */
-const stepsOf = (entity: FlowLike): Step[] => {
-	const flow = entity?.controlFlow;
-	if (!flow) return [];
-	const sites = [...(flow.sequenceSites ?? [])].sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0));
-
-	return sites.length > 0 ? sites : (flow.sequence ?? []).map((kind) => ({ kind, line: null, column: null }));
-};
+/** The ordered step kinds of one side — the list the alignment reads, from the form. */
+const stepsOf = (entity: FlowLike): readonly string[] => entity?.steps ?? [];
 
 /** The bare step keys of one side. */
-const keysOf = (entity: FlowLike): string[] => stepsOf(entity).map((step) => step.kind);
+const keysOf = (entity: FlowLike): string[] => [...stepsOf(entity)];
 
 /** The weight one step's kind carries when the alignment orders two runs. */
 const weightsOf = (left: readonly string[], right: readonly string[]): Map<string, number> => {
@@ -109,72 +95,44 @@ const keywordOf = (kind: string): string | null => (kind.startsWith("var:") ? ki
 const controlFlowObservations = (candidate: FlowLike, canon: FlowLike): Observation[] => {
 	const left = stepsOf(candidate);
 	const right = stepsOf(canon);
-	const keysOne = left.map((step) => step.kind);
-	const keysTwo = right.map((step) => step.kind);
-	const pairs = alignSteps(keysOne, keysTwo);
+	const pairs = alignSteps(left, right);
 	const out: Observation[] = [];
 
 	for (const [i, j] of pairs) {
-		const one = left[i] as Step;
-		const two = right[j] as Step;
-		// A step both sides merely USE — the same call, the same JSX tag — names one
-		// declaration: a dependency, not a copy. BOTH observations of the pair (the step
-		// and its declaration keyword, when it has one) are left out of the evidence.
-		// A BUILT-IN both sides call is not excluded: how many calls a body makes is its shape.
-		const sharedUsage = one.usage != null && one.usage === two.usage && !one.usage.startsWith("builtin:");
-		if (sharedUsage) {
-			out.push({
-				category: CATEGORY.ControlFlow,
-				rule: RULE.StepKind,
-				state: EVIDENCE_STATE.NotApplicable,
-				correlationKey: String(one.line ?? 0),
-				at: one.column ?? 0,
-			});
-			if (keywordOf(one.kind) !== null && keywordOf(two.kind) !== null) {
-				out.push({
-					category: CATEGORY.ControlFlow,
-					rule: RULE.VarKeyword,
-					state: EVIDENCE_STATE.NotApplicable,
-					correlationKey: String(one.line ?? 0),
-					at: one.column ?? 0,
-				});
-			}
-			continue;
-		}
-		const same = sameStep(one.kind, two.kind);
+		const one = left[i] as string;
+		const two = right[j] as string;
+		const same = sameStep(one, two);
 		out.push({
 			category: CATEGORY.ControlFlow,
 			rule: RULE.StepKind,
 			state: same ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Partial,
 			x: same ? 1 : 0.5,
-			correlationKey: String(one.line ?? 0),
-			at: one.column ?? 0,
+			correlationKey: String(j),
+			at: j,
 		});
-		const keywordOne = keywordOf(one.kind);
-		const keywordTwo = keywordOf(two.kind);
+		const keywordOne = keywordOf(one);
+		const keywordTwo = keywordOf(two);
 		if (keywordOne !== null && keywordTwo !== null) {
 			out.push({
 				category: CATEGORY.ControlFlow,
 				rule: RULE.VarKeyword,
 				state: keywordOne === keywordTwo ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch,
 				x: keywordOne === keywordTwo ? 1 : 0,
-				correlationKey: String(one.line ?? 0),
-				at: one.column ?? 0,
+				correlationKey: `kw:${j}`,
+				at: j,
 			});
 		}
 	}
 
 	const width = Math.max(left.length, right.length);
 	for (let index = pairs.length; index < width; index += 1) {
-		const step = left[index] ?? right[index] ?? right[0];
-		if (!step) break;
 		out.push({
 			category: CATEGORY.ControlFlow,
 			rule: RULE.StepKind,
 			state: EVIDENCE_STATE.Mismatch,
 			x: 0,
-			correlationKey: String(step.line ?? 0),
-			at: step.column ?? 0,
+			correlationKey: String(width - 1),
+			at: width - 1,
 		});
 	}
 

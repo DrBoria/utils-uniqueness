@@ -268,7 +268,10 @@ const annotate = (rows) => {
 			const annot = annotOf(row);
 			const dup = sameOnOtherSide(row);
 			if (!marks) return { ...row, overlap, annot, ...dup };
-			for (const [key, value] of Object.entries(marks)) counts[key][value as any] += 1;
+			for (const [key, value] of Object.entries(marks)) {
+				const mark = String(value);
+				if (mark in counts[key]) counts[key][mark] += 1;
+			}
 
 			return { ...row, marks, overlap, annot, ...dup };
 		});

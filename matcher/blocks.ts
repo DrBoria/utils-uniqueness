@@ -16,9 +16,17 @@
 // its 9 nodes is worth 5 matched nodes, not zero. Longer blocks and rarer kinds are
 // worth more (`FLOW_RARITY`), so two `try` blocks outrank five `call`s.
 
-import { signatureOf } from "@md-code/utils-uniqueness/normalize/subtree";
 import { alignWeighed, formOf, weightOf } from "./align";
 import { STATEMENT_KINDS } from "@md-code/utils-uniqueness/constants";
+import type { NormalizedNode } from "@md-code/utils-uniqueness/normalizer/candidate";
+
+/** The signature of a subtree: `kind + label + children`, the one definition of "the same piece". */
+const signatureOf = (tree: Partial<NormalizedNode> | null | undefined): string => {
+	if (tree === null || tree === undefined) return "";
+	const kids = (tree.children ?? []).map(signatureOf).join(",");
+
+	return `${tree.kind ?? ""}:${tree.label ?? ""}[${kids}]`;
+};
 
 const walk = (node, at) => {
 	if (!node) return;

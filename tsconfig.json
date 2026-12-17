@@ -23,18 +23,14 @@
 	},
 	"include": [
 		"constants.ts",
-		"evidence.ts",
 		"decision-maker.ts",
-		"findings.ts",
 		"index.ts",
-		"rule.ts",
 		"config/**/*.ts",
-		"index/**/*.ts",
 		"matcher/**/*.ts",
-		"normalize/**/*.ts",
+		"normalizer/**/*.ts",
 		"filter/**/*.ts",
-		"playgrounds/**/*.ts",
+		"rules/**/*.ts",
 		"report/**/*.ts"
 	],
-	"exclude": ["node_modules", "dist", "tests", "reports", "report/user-report/src", "entities"]
+	"exclude": ["node_modules", "dist", "tests", "reports", "report/user-report/src"]
 }

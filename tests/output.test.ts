@@ -9,7 +9,7 @@ import type { SheetRun } from "@md-code/utils/testing/references";
 import { afterAll, expect, it } from "vitest";
 
 import { messagesOf, runEslint } from "./support/output/cli";
-import { fingerprintIn, forgeRecordVersion, indexFileOf, versionOf } from "./support/output/record";
+import { fingerprintIn, forgeRecordVersion, storePathOf, versionOf } from "./support/output/record";
 
 // ── WHAT A RUN LEAVES BEHIND ────────────────────────────────────────────────
 //
@@ -62,8 +62,8 @@ const runSheet = (options: {
 const wrapperOf = (ruleOptions: readonly unknown[]): string =>
 	`const base = require("./sheet-eslint.config.cjs"); module.exports = typeof base === "function" ? base(${JSON.stringify(ruleOptions)}) : base;`;
 
-/** The index this package's runs write inside a run folder. */
-const indexFileIn = (runDir: string): string => indexFileOf(runDir, "utils-uniqueness", "utils.sqlite");
+/** The index this package's runs write inside a run folder: the ONE shared store. */
+const storePathIn = (runDir: string): string => storePathOf(runDir, "utils-uniqueness", "utils.sqlite");
 
 it("overviewPath writes the page and nothing else", async () => {
 	const run = await runSheet({ sheetDir: duplicateSheet, ruleOptions: [{ overviewPath: "overview.html" }] });
@@ -115,7 +115,7 @@ it("the fingerprint carries the tool's own version", async () => {
 	try {
 		const run = await runEslint({ eslintScript, cwd: runDir });
 		expect(run.code).toBe(1);
-		expect(fingerprintIn(indexFileIn(runDir)).startsWith(`${versionOf(packageDir)}:`)).toBe(true);
+		expect(fingerprintIn(storePathIn(runDir)).startsWith(`${versionOf(packageDir)}:`)).toBe(true);
 	} finally {
 		await fs.rm(runDir, { recursive: true, force: true });
 	}
@@ -123,22 +123,22 @@ it("the fingerprint carries the tool's own version", async () => {
 
 it("re-parses every file when the record version changes", async () => {
 	const runDir = path.join(workDir, `record-version-${Date.now()}`);
-	const indexFile = indexFileIn(runDir);
+	const storePath = storePathIn(runDir);
 	await fs.cp(duplicateSheet, runDir, { recursive: true });
 	await fs.copyFile(ruleConfig, path.join(runDir, "sheet-eslint.config.cjs"));
 	await fs.writeFile(path.join(runDir, "eslint.config.cjs"), wrapperOf([]), "utf8");
 	try {
 		const first = await runEslint({ eslintScript, cwd: runDir });
 		expect(first.code).toBe(1);
-		const fingerprint = fingerprintIn(indexFile);
+		const fingerprint = fingerprintIn(storePath);
 
 		// The index now claims a record shape this build does not parse. Not one source
 		// changed, so only invalidating the stored facts puts every file back in the
 		// build — and the rebuilt index states THIS build's record version again.
-		forgeRecordVersion(indexFile, "0");
+		forgeRecordVersion(storePath, "0");
 		const second = await runEslint({ eslintScript, cwd: runDir });
 		expect(second.code).toBe(1);
-		expect(fingerprintIn(indexFile)).toBe(fingerprint);
+		expect(fingerprintIn(storePath)).toBe(fingerprint);
 		expect(messagesOf(second.stdout).filter((row) => row.ruleId === ruleId)).toHaveLength(1);
 	} finally {
 		await fs.rm(runDir, { recursive: true, force: true });

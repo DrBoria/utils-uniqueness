@@ -8,7 +8,7 @@
 
 import { segmentPairs } from "@md-code/sections/code-diff/model";
 import { segmentsToEnds, stubConnection } from "./lane-data";
-import { percentOf } from "@md-code/utils-uniqueness/evidence";
+import { percentOf } from "@md-code/utils-uniqueness/report/share";
 import { wordOf } from "@md-code/utils-uniqueness/report/user-report/data/word";
 import * as diff from "@md-code/utils-uniqueness/report/user-report/data/diff";
 

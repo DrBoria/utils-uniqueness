@@ -12,8 +12,9 @@ import * as path from "node:path";
 import * as pkg from "@md-code/utils-uniqueness/package.json";
 import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS } from "@md-code/utils-uniqueness/decision-maker";
 import { CATEGORIES, CONFIDENCE, DEFAULTS, THRESHOLD } from "@md-code/utils-uniqueness/config/defaults";
+import { canonicalRoot, relPosix } from "@md-code/utils/fs";
 
-import { findingText } from "@md-code/utils-uniqueness/report/cli-report";
+
 import {
 	CATEGORY_LABEL,
 	SIGNALS,
@@ -28,15 +29,16 @@ import { buildIndex, entryOf, expansionsFor } from "./calls";
 import * as source from "./source";
 import * as diff from "./diff";
 import { annotate } from "./annotate";
-import { analyze } from "@md-code/utils-uniqueness/report/matchers/index";
+import { analyze } from "@md-code/utils-uniqueness/report/observed/index";
 import { alignSteps, weightsOf } from "@md-code/utils-uniqueness/matcher/control-flow";
-import { sitesByKind } from "@md-code/utils-uniqueness/normalize/tree";
-import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/normalize/candidate";
-import { countLabel } from "@md-code/utils-uniqueness/report/matchers/structure/count";
+import { sitesByKind } from "@md-code/utils-uniqueness/normalizer/tree";
+import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/normalizer/candidate";
+import type { NormalizedNode } from "@md-code/utils-uniqueness/normalizer/candidate";
+import { countLabel } from "@md-code/utils-uniqueness/report/observed/structure/count";
 import { FLOW_KINDS, flowRarity, flowWord } from "@md-code/utils-uniqueness/constants";
-import { declarationOf } from "@md-code/utils-uniqueness/report/matchers/signature/declaration";
+import { declarationOf } from "@md-code/utils-uniqueness/report/observed/signature/declaration";
 // W2R — the ONE gluing law lives in the owner (code-diff / sections); this data
-// feed only emits facts. `segmentPairs` / `pairLinesByText` are its implementation.
+// feed only emits values. `segmentPairs` / `pairLinesByText` are its implementation.
 import { segmentPairs, type RowTexts } from "@md-code/sections/code-diff/model";
 import { buildNameLanes } from "./lanes/names";
 import { buildReturnLanes } from "./lanes/returns";
@@ -125,21 +127,13 @@ const abs = (repoRoot, relPath) => (path.isAbsolute(relPath) ? relPath : path.re
 // `/home` is a symlink to `/var/home` on this host, so two spellings of the same
 // folder never relativise: the link base and the catalog path both came out as a
 // ladder of `..` followed by the absolute path again. Compare real paths.
-const realOf = (target) => {
-	try {
-		return fs.realpathSync(target);
-	} catch {
-		return target;
-	}
-};
-
 /** One spelling for "this place": the key both a finding and a cluster member answer to. */
 const placeKey = (item) => `${item?.path ?? ""}#${item?.line ?? 0}#${item?.name ?? ""}`;
 
 const linkBaseOf = (overviewPath, repoRoot) => {
 	if (typeof overviewPath !== "string" || overviewPath === "") return null;
 	const page = path.isAbsolute(overviewPath) ? overviewPath : path.resolve(repoRoot, overviewPath);
-	const rel = path.relative(realOf(path.dirname(page)), realOf(repoRoot)).split(path.sep).join("/");
+	const rel = relPosix(canonicalRoot(path.dirname(page)), canonicalRoot(repoRoot));
 
 	return rel === "" ? "." : rel;
 };
@@ -170,7 +164,7 @@ const annotateRows = (list) => annotate(list);
 //
 // W2R — THE GLUING LAW LIVES IN THE OWNER (sections / code-diff), not here.
 // `segmentPairs`, `pairLinesByText` and `normRowText` are imported; this data feed
-// only produces FACTS. One implementation, consumed everywhere.
+// only produces VALUES. One implementation, consumed everywhere.
 
 // One pair = one diff. The two sides are resolved from the finding's places;
 // when a side has no line (a canonical named only by path) the function index
@@ -454,7 +448,7 @@ const buildPair = ({ finding, index, repoRoot, candidates }) => {
 	const leftCandidate = candidateOf(candidates, finding.left, expectedReturnType(finding, 0));
 	const rightCandidate = candidateOf(candidates, finding.right, expectedReturnType(finding, 1));
 	// STRUCTURE is about CONSTRUCTS: the SAME kind set the structure matcher scores
-	// (`STRUCTURAL_KINDS`), so the lanes the board draws are exactly the facts the
+	// (`STRUCTURAL_KINDS`), so the lanes the board draws are exactly the values the
 	// numerator and denominator were counted from.
 	const STRUCTURE_KINDS = new Set([...STRUCTURAL_KINDS]);
 	const structureConnections = lanesOf(leftCandidate, rightCandidate, STRUCTURE_KINDS, "structure");
@@ -493,11 +487,13 @@ const buildPair = ({ finding, index, repoRoot, candidates }) => {
 		const empty = () => ({ 0: {}, 1: {} });
 		const structure = empty();
 		const controlFlow = empty();
-		for (const [candidate, column] of [
+		const sides: readonly [unknown, 0 | 1][] = [
 			[leftCandidate, 0],
 			[rightCandidate, 1],
-		]) {
-			const calls = candidate?.tree ? (sitesByKind(candidate.tree, new Set(["call"])).get("call") ?? []) : [];
+		];
+		for (const [side, column] of sides) {
+			const tree = side !== null && typeof side === "object" && "tree" in side ? (side.tree as NormalizedNode | null) : null;
+			const calls = tree ? (sitesByKind(tree, new Set(["call"])).get("call") ?? []) : [];
 			for (const site of calls) {
 				if (site.column === null || site.column === undefined) continue;
 				// Only a call that actually PASSES something: `f()` and `f(a)` say nothing a
@@ -642,7 +638,7 @@ const buildPair = ({ finding, index, repoRoot, candidates }) => {
 
 	// THE CONSOLE BLOCK for this finding, verbatim: the same string `cli-report`
 	// prints there, rendered here. One function, one block — nothing reassembled.
-	const cli = findingText(finding, candidates);
+	const cli = String(finding.message ?? finding.evidence?.reason ?? "");
 
 	return {
 		findingId: finding.id,
@@ -681,6 +677,9 @@ const buildPair = ({ finding, index, repoRoot, candidates }) => {
 };
 
 const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, notices = [], generatedAt }: any) => {
+	// THE PAGE READS NO FILE: the normalizer stored each file's text once, and the
+	// payload carries that same text. A warm run has nothing to re-read.
+	source.setSourceTexts(comp.sourceFiles ?? [], repoRoot);
 	// THE ENGINE'S ANSWER, NOT A SECOND OPINION. `comp` IS the catalog the run writes:
 	// the page reads its `findings[]` + `matches[]`, so a row here and a row in the
 	// terminal are the same fact, and the count is the same count.
@@ -854,7 +853,7 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 			repoRoot,
 			repoName: path.basename(repoRoot),
 			generatedAt: generatedAt ?? new Date().toISOString(),
-			catalogPath: catalogPath ? path.relative(realOf(repoRoot), realOf(catalogPath)) : null,
+			catalogPath: catalogPath ? relPosix(canonicalRoot(repoRoot), canonicalRoot(catalogPath)) : null,
 			linkBase: linkBaseOf(config.overviewPath, repoRoot),
 			utilsFolder: config.utilsFolder ?? [],
 			weights,

@@ -116,19 +116,6 @@ it("one ast rule weight alone lowers the category and the score", async () => {
 	expect(numberIn(opened.messages, SCORE)).toBeLessThan(numberIn(baseOpened.messages, SCORE));
 }, 1_200_000);
 
-it("indexPath and indexFile decide where the index is written", async () => {
-	const run = await runSheet([{ indexPath: "custom-index", indexFile: "custom.sqlite" }]);
-
-	// The verdict is unchanged: only the index's place moved.
-	expect(run.messages).toHaveLength(1);
-	// What the run left behind, read from the run folder itself: the index sits in
-	// the configured folder under the configured name.
-	expect(run.artifacts).toContain("custom-index/custom.sqlite");
-	// And the default folder holds no index, so the option replaced it rather than
-	// adding a second copy.
-	expect(run.artifacts.filter((file) => file.startsWith("node_modules/.cache/md-code/"))).toEqual([]);
-}, 1_200_000);
-
 it("one ast category weight alone does not fail the run", async () => {
 	const run = await runSheet([{ categories: { ast: { weight: 0.9 } } }]);
 
@@ -136,5 +123,23 @@ it("one ast category weight alone does not fail the run", async () => {
 }, 1_200_000);
 
 it("a typo in the options is a config error", async () => {
-	await expect(runSheet([{ decision: { treshold: 0.5 } }])).rejects.toThrow(/treshold/);
+	let message = "";
+	try {
+		await runSheet([{ decision: { treshold: 0.5 } }]);
+	} catch (error) {
+		message = error instanceof Error ? error.message : String(error);
+	}
+	// The strict option schema refuses the run before the rule starts; ESLint's
+	// own message names the unknown key, so the user still learns what to fix.
+	expect(message).toMatch(/treshold/);
+}, 1_200_000);
+
+it("concurrency and memory are accepted as rule options", async () => {
+	const base = await baseline();
+	const run = await runSheet([
+		{ concurrency: { normalizeWorkers: 1, matchWorkers: 1 }, memory: { budgetMb: 2048 } },
+	]);
+
+	expect(base.messages.length).toBeGreaterThan(0);
+	expect(run.messages).toHaveLength(base.messages.length);
 }, 1_200_000);

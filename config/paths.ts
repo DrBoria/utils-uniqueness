@@ -6,12 +6,11 @@
 // so the index and the rule classify a file the same way.
 //
 // Which files are read is NOT decided here: the index is exactly what ESLint lints
-// for this rule (`@md-code/eslint-plugin/scope` — one `lintFiles` call, nothing else).
-
-import * as path from "node:path";
+// for this rule (`@md-code/eslint-plugin/index/worker` — one `lintedFiles` call, nothing else).
 
 import { minimatch } from "minimatch";
-import { canonicalRoot, relPosix } from "@md-code/utils/fs";
+import { isWithin } from "@md-code/utils/fs";
+import { rootRelativeFolders } from "@md-code/eslint-plugin/config";
 
 type Matcher = (relPath: string) => boolean;
 
@@ -45,38 +44,18 @@ const matchesPath = (matcher: Matcher, relPath: string): boolean => {
 
 // A folder names either a place INSIDE the analysed repo (`packages/utils/`, matched
 // as a prefix of repo-relative paths) or one OUTSIDE it (`../../packages/utils`,
-// resolved and parsed as external canon). The shared fs primitives spell both:
-// `canonicalRoot` resolves `..` and symlinks, `relPosix` answers which side of the
-// root the folder landed on.
-const normalizeFolders = (folders: readonly (string | { path: string })[] | null | undefined, root?: string): string[] => {
-	return (folders ?? [])
-		.map((folder) => {
-			const raw = typeof folder === "object" && folder !== null ? folder.path : folder;
-			let value = String(raw).trim().split("\\").join("/");
-			while (value.startsWith("./")) value = value.slice(2);
-			// ONE PATH FORM: a folder is named the way the caller wrote it. An
-			// absolute folder is made relative to the root, so no machine path enters
-			// the index or the page; `../` stays the caller's own `../`.
-			if (root !== undefined && path.isAbsolute(value)) {
-				value = relPosix(canonicalRoot(root), canonicalRoot(value));
-			}
-			if (!value.endsWith("/")) value += "/";
+// resolved and parsed as external canon). The shared config layer owns the ONE
+// root-relative spelling; this tool keeps its own trailing `/` so its prefix
+// tests stay exact (`src/utils` never matches `src/utils-extra`).
+const normalizeFolders = (folders: unknown, root = ""): string[] => rootRelativeFolders(folders, root).map((folder) => `${folder}/`);
 
-			return value;
-		})
-		.filter(Boolean);
-};
-
-const inUtilsFolder = (relPath: string, utilsFolder: readonly string[]): boolean => {
-	return utilsFolder.some((folder) => relPath === folder.slice(0, -1) || relPath.startsWith(folder));
-};
+const inUtilsFolder = (relPath: string, utilsFolder: readonly string[]): boolean => isWithin(relPath, utilsFolder);
 
 // The layer of a file: 0 is the outermost canonical folder, growing inwards;
 // -1 is application code.
 const layerOf = (relPath: string, utilsFolder: readonly string[]): number => {
 	for (let index = 0; index < utilsFolder.length; index += 1) {
-		const folder = utilsFolder[index];
-		if (relPath === folder.slice(0, -1) || relPath.startsWith(folder)) return index;
+		if (isWithin(relPath, [utilsFolder[index] ?? ""])) return index;
 	}
 
 	return -1;

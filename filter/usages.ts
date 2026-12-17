@@ -1,26 +1,18 @@
 "use strict";
 
-import { CODE, FILTER } from "@md-code/utils-uniqueness/constants";
-
 // If the candidate already calls the canonical function (or vice versa), the
-// relationship is composition, not duplication — the candidate is reusing the
-// canonical, which is the desired outcome.
-//
-// The filter states a CODE, not a sentence: the wording lives in
-// `report/errorTypes/codes`, so the terminal report, the page and any future
-// consumer say the same thing about the same dismissal.
-const test = (match) => {
-	const appCalls = new Set(match.app.calls || []);
-	const canonCalls = new Set(match.canon.calls || []);
-	if (appCalls.has(match.canon.name)) {
-		return { code: CODE.Composition, params: { local: match.app.name, other: match.canon.name } };
-	}
-	if (canonCalls.has(match.app.name)) {
-		return { code: CODE.CompositionReverse, params: { local: match.app.name, other: match.canon.name } };
-	}
+// relationship is composition, not duplication.
+
+import { CODE } from "@md-code/utils-uniqueness/constants";
+import type { Pair } from "./index";
+
+export const name = "drop-usages";
+
+export const test = (pair: Pair): { readonly code: string; readonly params: Record<string, unknown> } | null => {
+	const appCalls = new Set(Object.keys(pair.app.calls ?? {}));
+	const canonCalls = new Set(Object.keys(pair.canon.calls ?? {}));
+	if (appCalls.has(pair.canon.name)) return { code: CODE.Composition, params: { local: pair.app.name, other: pair.canon.name } };
+	if (canonCalls.has(pair.app.name)) return { code: CODE.CompositionReverse, params: { local: pair.app.name, other: pair.canon.name } };
 
 	return null;
 };
-
-export const name = FILTER.DropUsages;
-export { test };

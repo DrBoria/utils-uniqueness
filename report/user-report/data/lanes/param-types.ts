@@ -3,7 +3,7 @@
 // ── POSITIONAL PARAMETER TYPES, ON THE BOARD ─────────────────────────────
 //
 // The matcher scores INFERRED types (the checker resolved them from a contextual
-// position) as facts, so they must be drawn too. When a type has no WRITTEN
+// position) as real values, so they must be drawn too. When a type has no WRITTEN
 // range, the fact is anchored to the nearest written anchor the parser always
 // has: the parameter NAME, or the declaration HEAD row.
 //
@@ -71,14 +71,14 @@ export const buildParamTypeLanes = (
 	// the code shows, so it is gone. `(inferred)` stays: that fact is NOT in the code.
 	const paramTypeLabel = (inferred) => (inferred ? "parameter type (inferred)" : "parameter type");
 
-	const leftRawParams = leftCandidate?.params ?? [];
-	const rightRawParams = rightCandidate?.params ?? [];
+	const leftRawParams = leftCandidate?.signature?.params ?? [];
+	const rightRawParams = rightCandidate?.signature?.params ?? [];
 	const paramWidth = Math.max(leftRawParams.length, rightRawParams.length);
-	const paramFacts = analysis?.signature?.params ?? [];
+	const paramReadings = analysis?.signature?.params ?? [];
 	for (let at = 0; at < paramWidth; at += 1) {
 		const leftParam = leftRawParams[at] ?? null;
 		const rightParam = rightRawParams[at] ?? null;
-		const fact = paramFacts[at] ?? null;
+		const fact = paramReadings[at] ?? null;
 		const leftAnchor = paramAnchor(leftParam, 0);
 		const rightAnchor = paramAnchor(rightParam, 1);
 		const inferred = typeInferred(leftParam, 0) || typeInferred(rightParam, 1);

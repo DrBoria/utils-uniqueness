@@ -1,78 +1,48 @@
 "use strict";
 
-// ── THE FOUR GROUPS, AND THE PROOF THAT SKIPPING THEM CANNOT LOSE A FINDING ──
+// ── MATCHERS · one pair, one list of observations ───────────────────────────
 //
-// Every group turns what it compares into `Observation[]`; the decision-maker
-// hands them to the generic engine. Nothing here scores anything.
+// Four groups, one per category of the engine's vocabulary. Each says WHAT was
+// compared (an `Observation[]`); none of them scores, gates or decides. The
+// verdict belongs to `@md-code/utils/evidence/scoring` alone.
 //
-// BEFORE any group runs, a pair is pruned only when it cannot reach the configured
-// threshold even as a PERFECT copy. The bound uses the cheap per-side inventories
-// every group can answer without aligning two trees:
-//
-//   n = Σ_rules max(l_r, r_r)          how many observations could exist at all
-//   k = n                              a perfect copy makes every one of them valid
-//   M = Σ_rules evidenceWeight_r × min(l_r, r_r)   the volume they could carry
-//   C_max = validity(n, n) × (M / (M + m))^γ
-//
-// Every real observation set of the pair has `n' ≤ n` and mass `≤ M`, and the
-// engine's confidence grows with both, so `C_max` is an upper bound. Similarity can
-// never exceed 1, hence `score ≤ C_max`; if `C_max < threshold` the pair cannot
-// match, and skipping the expensive alignment is a proof, not a guess.
+// BEFORE any group runs, a pair is pruned only when it cannot reach the
+// configured threshold even as a PERFECT copy. The bound uses the cheap per-side
+// inventories every group can answer without aligning two trees.
 
 import { decide } from "@md-code/utils/evidence/scoring";
 import type { Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
 
 import { CATEGORY, RULE, VOCABULARY } from "@md-code/utils-uniqueness/constants";
-import { signatureObservations } from "@md-code/utils-uniqueness/matcher/signature";
-import { occurrencesOf, rulesUsedBy, structureObservations } from "@md-code/utils-uniqueness/matcher/structure";
-import { astAlign, leavesOf } from "@md-code/utils-uniqueness/matcher/tree";
-import { controlFlowObservations, stepsOf } from "@md-code/utils-uniqueness/matcher/control-flow";
-
-/** The parts of an entity the matchers read. */
-interface EntityLike {
-	tree?: { kind: string; start?: number; column?: number; children?: unknown[] } | null;
-	signature?: { params?: unknown[]; returns?: { type?: unknown; values?: unknown[] } };
-	names?: { name: string; kind: string; line?: number | null; [key: string]: unknown }[];
-	name?: string;
-	line?: number;
-	partial?: boolean;
-	controlFlow?: { sequence?: string[]; sequenceSites?: { kind: string; line?: number | null; column?: number | null }[] };
-}
+import type { Candidate, NormalizedNode } from "@md-code/utils-uniqueness/normalizer/candidate";
+import type { Pair } from "@md-code/utils-uniqueness/filter";
+import { signatureObservations } from "./signature";
+import { rulesUsedBy, structureCounts, structureObservations } from "./structure";
+import { astAlign, leafCountsOf } from "./tree";
+import { controlFlowObservations, stepsOf } from "./control-flow";
 
 /** How many items of each rule one side could possibly offer. */
 type Inventory = Record<string, number>;
 
-const LABEL_KINDS = new Set(["param", "function"]);
-
-const signatureCounts = (entity: EntityLike): Inventory => {
-	const signature = entity?.signature;
-	const declared = (entity?.names ?? []).filter((site) => !LABEL_KINDS.has(site.kind)).length;
-	const words = String(entity?.name ?? "")
-		.replace(/[^A-Za-z0-9]+/g, " ")
-		.trim()
-		.split(" ")
-		.filter(Boolean).length;
+const signatureCounts = (candidate: Candidate): Inventory => {
+	const signature = candidate.signature;
 
 	return {
-		[RULE.ParamType]: signature?.params?.length ?? 0,
-		[RULE.ReturnType]: signature?.returns?.type ? 1 : 0,
-		[RULE.ReturnValue]: signature?.returns?.values?.length ?? 0,
-		[RULE.DeclaredName]: declared,
-		[RULE.NameWord]: words,
+		[RULE.ParamType]: signature.params.length,
+		[RULE.ReturnType]: signature.returns.type !== "" && signature.returns.type !== "?" ? 1 : 0,
+		[RULE.ReturnValue]: signature.returns.values.length,
 	};
 };
 
-const countOf = (sites: Map<string, readonly unknown[]>): Inventory =>
-	Object.fromEntries([...sites.entries()].map(([rule, list]) => [rule, list.length]));
-/** Every rule's item count on one side, without aligning anything. */
-const inventoryOf = (entity: EntityLike): Inventory => {
-	const structure = countOf(occurrencesOf(entity?.tree as never));
-	const ast = leavesOf(entity?.tree as never).reduce<Inventory>((bag, leaf) => ({ ...bag, [leaf.rule]: (bag[leaf.rule] ?? 0) + 1 }), {});
-	const steps = stepsOf(entity);
-	const variables = steps.filter((step) => step.kind.startsWith("var:")).length;
+/** Every rule's item count on one side, WITHOUT aligning anything: read the form's multisets. */
+const inventoryOf = (candidate: Candidate): Inventory => {
+	const structure = Object.fromEntries(structureCounts(candidate));
+	const ast = Object.fromEntries(leafCountsOf(candidate));
+	const steps = stepsOf(candidate);
+	const variables = steps.filter((step) => step.startsWith("var:")).length;
 
 	return {
-		...signatureCounts(entity),
+		...signatureCounts(candidate),
 		...structure,
 		...ast,
 		[RULE.StepKind]: steps.length,
@@ -82,68 +52,58 @@ const inventoryOf = (entity: EntityLike): Inventory => {
 
 /** The category a rule belongs to, read from the one vocabulary. */
 const categoryOf = (rule: string): string =>
-	Object.keys(VOCABULARY.rules).find((category) => (VOCABULARY.rules[category] ?? []).includes(rule)) ?? CATEGORY.Signature;
+	Object.keys(VOCABULARY.rules).find((category) => VOCABULARY.rules[category].includes(rule)) ?? CATEGORY.Signature;
 
 /**
- * The highest SCORE the pair could ever reach, computed from the inventories
- * alone — the same arithmetic the engine uses, category by category: every
- * category pays its OWN evidence penalty (`validity × volume` from its own
- * items), and the pair is the weighted sum of the categories. A category's mass
- * cannot cover another category's emptiness.
- * Per category: `n_c = Σ_rules max(l_r, r_r)` (how many observations could exist),
- * `k_c = n_c` (a perfect copy makes every one valid), `M_c = Σ_rules
- * evidenceWeight_r × min(l_r, r_r)` (the volume they could carry), and
- * `conf_c = validity(n_c, n_c) × (M_c / (M_c + m))^γ`. Similarity never exceeds
- * 1, so `score ≤ Σ_c weight_c × conf_c`; below the threshold the pair cannot
- * match, and skipping the expensive alignment is a proof, not a guess.
+ * The highest score the pair could ever reach, computed from the inventories
+ * alone: every category pays its own evidence penalty, and the pair is the
+ * weighted sum of the categories.
  */
 const upperConfidence = (left: Inventory, right: Inventory, config: ScoringConfig): number => {
-        const { alpha, beta, m, penaltyExponent } = config.confidence;
-        const counts: Record<string, number> = {};
-        const masses: Record<string, number> = {};
-        for (const rule of Object.values(VOCABULARY.rules).flat()) {
-                const one = left[rule] ?? 0;
-                const two = right[rule] ?? 0;
-                const category = categoryOf(rule);
-                counts[category] = (counts[category] ?? 0) + Math.max(one, two);
-                const weights = config.categories[category]?.rules[rule];
-                masses[category] = (masses[category] ?? 0) + (weights?.evidenceWeight ?? 0) * Math.min(one, two);
-        }
-        let bound = 0;
-        for (const [category, count] of Object.entries(counts)) {
-                if (count === 0) continue;
-                const mass = masses[category] ?? 0;
-                const validity = (alpha + count) / (alpha + beta + count);
-                const volume = m === 0 ? 1 : Math.pow(mass / (mass + m), penaltyExponent);
-                bound += (config.categories[category]?.weight ?? 0) * validity * volume;
-        }
+	const { alpha, beta, m, penaltyExponent } = config.confidence;
+	const counts: Record<string, number> = {};
+	const masses: Record<string, number> = {};
+	for (const rule of Object.values(VOCABULARY.rules).flat()) {
+		const one = left[rule] ?? 0;
+		const two = right[rule] ?? 0;
+		const category = categoryOf(rule);
+		counts[category] = (counts[category] ?? 0) + Math.max(one, two);
+		const weights = config.categories[category]?.rules[rule];
+		masses[category] = (masses[category] ?? 0) + (weights?.evidenceWeight ?? 0) * Math.min(one, two);
+	}
+	let bound = 0;
+	for (const [category, count] of Object.entries(counts)) {
+		if (count === 0) continue;
+		const mass = masses[category] ?? 0;
+		const validity = (alpha + count) / (alpha + beta + count);
+		const volume = m === 0 ? 1 : Math.pow(mass / (mass + m), penaltyExponent);
+		bound += (config.categories[category]?.weight ?? 0) * validity * volume;
+	}
 
-        return bound;
+	return bound;
 };
 
 /** Which rules a fragment actually uses — the canonical side is cut down to them. */
-const restrictTo = (candidate: EntityLike): { readonly structure: ReadonlySet<string>; readonly ast: ReadonlySet<string> } | null => {
-	if (candidate?.partial !== true) return null;
-	const ast = new Set(leavesOf(candidate?.tree as never).map((leaf) => leaf.rule));
+const restrictTo = (candidate: Candidate): { readonly structure: ReadonlySet<string> } | null => {
+	if (!candidate.partial) return null;
 
-	return { structure: rulesUsedBy(candidate?.tree as never), ast };
+	return { structure: rulesUsedBy(candidate) };
 };
 
 /** Everything the pair produced: every observation, and the shared usages left out. */
 interface Observed {
-	observations: Observation[];
-	excluded: string[];
+	readonly observations: Observation[];
+	readonly excluded: string[];
 }
 
-/** Every observation of the pair, group by group. */
-const observationsOf = (candidate: EntityLike, canon: EntityLike): Observed => {
+const observationsOf = (candidate: Candidate, canon: Candidate): Observed => {
 	const restriction = restrictTo(candidate);
-	const ast = astAlign(candidate?.tree as never, canon?.tree as never, restriction?.ast);
+	const ast = astAlign(candidate, canon);
 
 	return {
 		observations: [
-			...signatureObservations(candidate as never, canon as never),
-			...structureObservations(candidate?.tree as never, canon?.tree as never, restriction?.structure),
+			...signatureObservations(candidate, canon),
+			...structureObservations(candidate, canon, restriction?.structure),
 			...ast.observations,
 			...controlFlowObservations(candidate, canon),
 		],
@@ -151,30 +111,27 @@ const observationsOf = (candidate: EntityLike, canon: EntityLike): Observed => {
 	};
 };
 
-/** What the pairing is handed: whether the pair was pruned, the observations and the exclusions. */
-interface Signals {
-	pruned: boolean;
-	observations: Observation[];
-	excluded: readonly string[];
+/** One pair the matchers read: the observations, and whether the prune proved it cannot match. */
+export interface PairMatch {
+	readonly pair: Pair;
+	readonly observations: readonly Observation[];
+	readonly excluded: readonly string[];
+	readonly pruned: boolean;
 }
 
-/** The production path: prove the pair cannot match before aligning anything. */
-const matchSignals = (candidate: EntityLike, canon: EntityLike, config: ScoringConfig): Signals => {
-	if (upperConfidence(inventoryOf(candidate), inventoryOf(canon), config) < config.threshold)
-		return { pruned: true, observations: [], excluded: [] };
-	const observed = observationsOf(candidate, canon);
+/** Prove the pair cannot match before aligning anything, then produce the observations. */
+const matchPair = (pair: Pair, config: ScoringConfig): PairMatch => {
+	if (upperConfidence(inventoryOf(pair.app), inventoryOf(pair.canon), config) < config.threshold) {
+		return { pair, observations: [], excluded: [], pruned: true };
+	}
+	const observed = observationsOf(pair.app, pair.canon);
 
-	return { pruned: false, observations: observed.observations, excluded: observed.excluded };
+	return { pair, observations: observed.observations, excluded: observed.excluded, pruned: false };
 };
 
-/** THE ORACLE: every group, unconditionally — the parity tests compare against it. */
-const matchSignalsReference = (candidate: EntityLike, canon: EntityLike, config: ScoringConfig): Signals => {
-	const bound = upperConfidence(inventoryOf(candidate), inventoryOf(canon), config);
-	void bound;
-	const observed = observationsOf(candidate, canon);
+/** Every pair the filter let through, put to the four groups. */
+const matchPairs = (pairs: readonly Pair[], config: ScoringConfig): PairMatch[] => pairs.map((pair) => matchPair(pair, config));
 
-	return { pruned: false, observations: observed.observations, excluded: observed.excluded };
-};
-export { categoryOf, inventoryOf, matchSignals, matchSignalsReference, observationsOf, upperConfidence, type EntityLike, type Signals };
-export { decide };
+export { categoryOf, decide, inventoryOf, matchPair, matchPairs, observationsOf, upperConfidence };
 export type { Observation, ScoringConfig };
+export type { NormalizedNode };

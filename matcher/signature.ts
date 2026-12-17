@@ -7,11 +7,11 @@
 // WORDS of the function name. Every comparison becomes one OBSERVATION; the
 // engine turns the observations into a verdict.
 //
-// Parameter NAMES are labels, never facts: a renamed copy is still a copy. A
+// Parameter NAMES are labels, never part of the copy's interface: a named copy is still a copy. A
 // weak type match (`any` / `unknown` on one side) is a `partial`, not a match.
 
-import { compareObjects } from "@md-code/utils-uniqueness/normalize/object";
-import { nameSimilarity } from "@md-code/utils-uniqueness/normalize/words";
+import { compareObjects } from "@md-code/utils-uniqueness/normalizer/object";
+import { nameSimilarity } from "@md-code/utils-uniqueness/normalizer/words";
 import { CATEGORY, RULE, EVIDENCE_STATE } from "@md-code/utils-uniqueness/constants";
 import type { EvidenceState, Observation } from "@md-code/utils/evidence/scoring";
 
@@ -38,6 +38,7 @@ const unwrapPromise = (text: unknown): string => {
 	}
 };
 
+/** The structured tree with any `Promise<…>` wrapper removed (the value handed back). */
 const unwrapPromiseNode = (node: unknown): unknown => {
 	const typed = node as { kind?: string; name?: unknown; args?: unknown[] } | null;
 	if (typed && typed.kind === "generic" && String(typed.name).toLowerCase() === "promise" && (typed.args ?? []).length > 0) {
@@ -48,9 +49,9 @@ const unwrapPromiseNode = (node: unknown): unknown => {
 };
 
 // ── ONE COMPARATOR FOR EVERY TYPE ─────────────────────────────────────────
-// A return value, a parameter type and a declared return type are all compared by
-// the SAME deep comparator over the structured trees the checker produced. When a
-// side has no tree, the DISPLAY text is compared for exact equality — never parsed.
+// A return value, a parameter type and a declared return type are compared by the
+// SAME deep comparator over the structured trees the checker produced. When a side
+// has no tree, the DISPLAY text is compared for exact equality — never parsed.
 const typesCompare = (leftNode: unknown, leftText: unknown, rightNode: unknown, rightText: unknown): number => {
 	if (leftNode && rightNode) return compareObjects(leftNode, rightNode);
 	const flat = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
@@ -69,7 +70,7 @@ const returnsSimOf = (a: readonly ValueLike[] | undefined, b: readonly ValueLike
 	for (let at = 0; at < total; at += 1) {
 		const here = left[at];
 		const there = right[at];
-		if (here && there) sum += typesCompare(unwrapPromiseNode(here.typeNode), here.type, unwrapPromiseNode(there.typeNode), there.type);
+		if (here && there) sum += typesCompare(here.typeNode, here.type, there.typeNode, there.type);
 	}
 
 	return sum / total;
@@ -82,15 +83,14 @@ interface ValueLike {
 }
 
 interface SignatureLike {
-	params?: { type?: unknown; typeNode?: unknown }[];
-	returns?: { type?: unknown; typeNode?: unknown; values?: ValueLike[] };
+	params?: readonly { type?: unknown; typeNode?: unknown }[];
+	returns?: { type?: unknown; typeNode?: unknown; values?: readonly ValueLike[] };
 	flags?: { async?: boolean };
 }
 
 interface NamedLike {
 	signature?: SignatureLike;
 	name?: string;
-	names?: { name: string; kind: string; line?: number | null; column?: number | null }[];
 }
 
 /** The declared return type as text and node, on one side. */
@@ -107,7 +107,7 @@ const declaredOf = (side: SignatureLike | undefined) => {
  * Every fact the signature compares, computed ONCE — the score and the report
  * read the same pairing, so a matched value can never draw as unmatched.
  */
-const signatureFacts = (candidate: NamedLike, canon: NamedLike) => {
+const signatureReadings = (candidate: NamedLike, canon: NamedLike) => {
 	const cs = candidate?.signature;
 	const ns = canon?.signature;
 	const asyncMismatch = !!cs?.flags?.async !== !!ns?.flags?.async;
@@ -175,71 +175,39 @@ const signatureFacts = (candidate: NamedLike, canon: NamedLike) => {
 };
 
 // ── NAMES THE BODY DECLARES ────────────────────────────────────────────────
-// Counted per (site kind, name) as a multiset. Parameter names and the function's
-// own name are LABELS, not interface facts, so they are excluded.
-const LABEL_KINDS = new Set(["param", "function"]);
-
-const nameSitesOf = (side: NamedLike): Map<string, Map<string, number>> => {
-	const bags = new Map<string, Map<string, number>>();
-	for (const site of side?.names ?? []) {
-		if (LABEL_KINDS.has(site.kind)) continue;
-		const bag = bags.get(site.kind) ?? new Map<string, number>();
-		bag.set(site.name, (bag.get(site.name) ?? 0) + 1);
-		bags.set(site.kind, bag);
-	}
-
-	return bags;
-};
-
-/** One observation per declared name site, paired by name and site kind. */
-const nameObservations = (candidate: NamedLike, canon: NamedLike, at: number): Observation[] => {
-	const left = nameSitesOf(candidate);
-	const right = nameSitesOf(canon);
-	const out: Observation[] = [];
-	for (const kind of new Set([...left.keys(), ...right.keys()])) {
-		const one = left.get(kind) ?? new Map<string, number>();
-		const two = right.get(kind) ?? new Map<string, number>();
-		for (const name of new Set([...one.keys(), ...two.keys()])) {
-			const paired = Math.min(one.get(name) ?? 0, two.get(name) ?? 0);
-			const surplus = Math.abs((one.get(name) ?? 0) - (two.get(name) ?? 0));
-			for (let index = 0; index < paired; index += 1) out.push(observed(RULE.DeclaredName, EVIDENCE_STATE.Match, 1, kind, at));
-			for (let index = 0; index < surplus; index += 1) out.push(observed(RULE.DeclaredName, EVIDENCE_STATE.Mismatch, 0, kind, at));
-		}
-	}
-
-	return out;
-};
+// The §2.3 form carries the NAME'S Q-GRAMS, not a list of every declared name
+// site, so the declared-name rule has no multiset to read and produces no
+// observation here. The name itself is compared as WORDS (`nameSimilarity` reads
+// `candidate.name`), below.
 
 /** Every signature observation of one pair. A fragment has no interface of its own. */
 const signatureObservations = (candidate: NamedLike, canon: NamedLike): Observation[] => {
-	const facts = signatureFacts(candidate, canon);
+	const readings = signatureReadings(candidate, canon);
 	const fragment = (candidate as { partial?: boolean })?.partial === true;
 	const out: Observation[] = [];
 	const line = Number((candidate as { line?: number }).line ?? 0);
 
 	if (!fragment) {
-		facts.params.forEach((fact) => {
-			const key = `param:${fact.index}`;
+		readings.params.forEach((reading) => {
+			const key = `param:${reading.index}`;
 			out.push(
-				fact.left && fact.right
-					? observed(RULE.ParamType, stateOfDegree(fact.cmp), fact.cmp, key, line)
+				reading.left && reading.right
+					? observed(RULE.ParamType, stateOfDegree(reading.cmp), reading.cmp, key, line)
 					: observed(RULE.ParamType, EVIDENCE_STATE.Mismatch, 0, key, line),
 			);
 		});
-		if (facts.returnType.present) {
-			out.push(observed(RULE.ReturnType, stateOfDegree(facts.returnType.cmp), facts.returnType.cmp, "returnType", line));
+		if (readings.returnType.present) {
+			out.push(observed(RULE.ReturnType, stateOfDegree(readings.returnType.cmp), readings.returnType.cmp, "returnType", line));
 		}
-		facts.leftValues.forEach((_value, index) => {
-			const pair = facts.valuePairs[index];
+		readings.leftValues.forEach((_value, index) => {
+			const pair = readings.valuePairs[index];
 			const key = `return:${index}`;
 			out.push(pair && pair.rightIndex >= 0 ? observed(RULE.ReturnValue, stateOfDegree(pair.cmp), pair.cmp, key, line) : observed(RULE.ReturnValue, EVIDENCE_STATE.Mismatch, 0, key, line));
 		});
-		facts.rightValues.forEach((_value, index) => {
-			if (!facts.rightUsed.has(index)) out.push(observed(RULE.ReturnValue, EVIDENCE_STATE.Mismatch, 0, `return:${index}`, line));
+		readings.rightValues.forEach((_value, index) => {
+			if (!readings.rightUsed.has(index)) out.push(observed(RULE.ReturnValue, EVIDENCE_STATE.Mismatch, 0, `return:${index}`, line));
 		});
 	}
-
-	out.push(...nameObservations(candidate, canon, line));
 
 	const words = nameSimilarity(candidate?.name ?? "", canon?.name ?? "");
 	const total = Math.max(words.left.length, words.right.length);
@@ -250,4 +218,4 @@ const signatureObservations = (candidate: NamedLike, canon: NamedLike): Observat
 	return out;
 };
 
-export { signatureFacts, signatureObservations, returnsSimOf, stateOfDegree, typesCompare };
+export { signatureReadings, signatureObservations, returnsSimOf, stateOfDegree, typesCompare };

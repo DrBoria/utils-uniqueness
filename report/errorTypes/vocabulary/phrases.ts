@@ -1,7 +1,7 @@
 "use strict";
 
 // Every sentence the report prints about a verdict lives here, as a template
-// with `{placeholders}`. A producer states the FACTS (names, paths, numbers);
+// with `{placeholders}`. A producer states the VALUES (names, paths, numbers);
 // the wording is chosen here, once, so the terminal report and the HTML page
 // cannot drift apart, and a new sentence is a one-line addition instead of a
 // string buried in a renderer.
@@ -44,6 +44,7 @@ vetoFloor: "Score {confidence} is under the {threshold} floor for the tier.",
 	// ── Why a pair was dismissed (the filters) ──────────────────────────────
 	filterComposition: "{local} calls {other} — composition, not a duplicate",
 	filterCompositionReverse: "{other} calls {local} — composition, not a duplicate",
+	filterSharedUsage: "{local} and {other} both call {shared} — a shared dependency, not a duplicate",
 	filterTrivialBody: "{name} is a trivial body ({nodes} nodes) — not a meaningful duplicate",
 	filterAnonymous: "{name} is an anonymous callback body — it cannot be reused as a util",
 	filteredOut: "{left} and {right} were compared — score {score} ({signals}).",

@@ -1,22 +1,17 @@
 "use strict";
 
-import { CODE, FILTER } from "@md-code/utils-uniqueness/constants";
-import { MIN_STRUCTURE_NODES } from "@md-code/utils-uniqueness/config/defaults";
-
 // A body with almost no structure (a bare return / passthrough) is not a
-// meaningful duplication target — dropping it avoids flagging trivial
-// one-liners that merely look alike.
-//
-// The filter states a CODE (`trivialBody`) plus its parameters; the sentence is
-// rendered by the shared vocabulary for every surface that shows it.
-const test = (match) => {
-	const app = match.app;
-	if (app.nodes < MIN_STRUCTURE_NODES && !app.structure.present) {
-		return { code: CODE.TrivialBody, params: { name: match.app.name, nodes: app.nodes } };
-	}
+// meaningful duplication target.
 
-	return null;
+import { CODE } from "@md-code/utils-uniqueness/constants";
+import { MIN_STRUCTURE_NODES } from "@md-code/utils-uniqueness/config/defaults";
+import type { Pair } from "./index";
+
+export const name = "drop-no-structure";
+
+export const test = (pair: Pair): { readonly code: string; readonly params: Record<string, unknown> } | null => {
+	const app = pair.app;
+	if (app.nodes >= MIN_STRUCTURE_NODES || app.structure.present) return null;
+
+	return { code: CODE.TrivialBody, params: { name: app.name, nodes: app.nodes } };
 };
-
-export const name = FILTER.DropNoStructure;
-export { test };

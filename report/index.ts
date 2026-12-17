@@ -1,6 +1,10 @@
 "use strict";
 
-// The report folder's public surface. `require("./report")` and the published
-// `./report` subpath both resolve here, so the folder exposes ONE barrel named
-// `index` instead of a root-level `report.ts` shim beside it.
-export * from "./cli-report";
+// THE REPORT (uu's View): its matches, its group messages, its page and the
+// words its panels use. The ESLint frame and console output come from the
+// shared plugin; this folder says only what uu matched.
+
+export { entityIdOf, groupMatches, matchesOfDecisions, pairIdOf, pairMatches } from "./match";
+export type { GroupMatch, GroupRecord } from "./match";
+export { writePage } from "./page";
+export type { PageInput } from "./page";

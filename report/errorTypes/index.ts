@@ -22,6 +22,7 @@
 import { kindOf, severityBadge } from "./vocabulary/labels";
 import { render, kindOfCode } from "./codes";
 import { CODE, KIND, SIDE, severityOf } from "@md-code/utils-uniqueness/constants";
+import { isWithin } from "@md-code/utils/fs";
 import { explain } from "@md-code/utils-uniqueness/decision-maker";
 import * as asks from "@md-code/utils-uniqueness/report/asks";
 
@@ -242,7 +243,7 @@ const trashFinding = (cluster, index) => {
 // structural advice (missing / cross-file / trash), then what was filtered out.
 const describeComp = (comp) => {
 	const folders = comp.layerFolders ?? [];
-	const inLayer = (p) => folders.some((dir) => p.startsWith(dir));
+	const inLayer = (p) => isWithin(p, folders);
 	const out = [];
 
 	for (const match of comp.matches ?? []) out.push(pairFinding(match, { inLayer: inLayer(match.app.path) }));

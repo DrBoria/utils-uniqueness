@@ -35,7 +35,7 @@ export const buildReturnTypeLanes = (
 	// annotation), the matcher still scored it — so anchor it to the head row
 	// itself: the `=>` of an arrow, or the function name.
 	const writtenReturnRange = (candidate, column) => {
-		const rawType = String(candidate?.returnType ?? "").trim();
+		const rawType = String(candidate?.signature?.returns?.type ?? "").trim();
 		if (!rawType || rawType === "?") return null;
 		const row = annotated.rows[declaration.end];
 		const cell = row?.cells?.[column] ?? (column === 0 ? row?.left : row?.right);

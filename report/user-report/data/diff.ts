@@ -96,7 +96,7 @@ const diffWords = (leftText, rightText) => {
 };
 
 const lineRow = (type, leftNo, leftText, rightNo, rightText) => {
-	const row: any = { type };
+	const row: { type: string; left?: { no?: number; text?: string; words?: unknown }; right?: { no?: number; text?: string; words?: unknown } } = { type };
 	if (leftNo != null) row.left = { no: leftNo, text: leftText ?? "" };
 	if (rightNo != null) row.right = { no: rightNo, text: rightText ?? "" };
 	if (type === ROW.Change) {

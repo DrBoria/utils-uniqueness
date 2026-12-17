@@ -11,11 +11,10 @@
 
 import { describeComp } from "./errorTypes";
 import { TIER_LABEL, signalOf } from "./errorTypes/vocabulary/labels";
-import { describe as describeMatchers } from "./matchers";
+import { describe as describeMatchers } from "./observed";
 import { KIND, TIER, SIDE, TONE } from "@md-code/utils-uniqueness/constants";
-import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/normalize/candidate";
-
-import { takeNotices } from "./notices";
+import { isWithin } from "@md-code/utils/fs";
+import { candidateIndex, lookupCandidate } from "@md-code/utils-uniqueness/normalizer/candidate";
 
 const table = (headers, rows) => {
 	const lines = [];
@@ -213,7 +212,7 @@ const renderFolderSections = (comp, findings) => {
 
 	const lines = [];
 	for (const folder of folders) {
-		const rows = inLayer.filter((f) => String(f.left?.path ?? "").startsWith(folder));
+		const rows = inLayer.filter((f) => isWithin(String(f.left?.path ?? ""), [folder]));
 		if (rows.length === 0) continue;
 		lines.push(`## Inside \`${folder}\` — utils folder duplicates (${rows.length})`);
 		lines.push("");
@@ -298,7 +297,7 @@ const renderGroups = (groups) => {
 	return [`## Group of duplicates (${list.length})`, "", ...table(["Id", "Member", "Location", "Group", "Canonical location", "Score", "Top signal", "Fix"], rows), ""];
 };
 
-const renderUtilsReport = (comp, verbose, notices = takeNotices()) => {
+const renderUtilsReport = (comp, verbose, notices = []) => {
 	const findings = comp.findings ?? describeComp(comp);
 	const isPair = (f) => f.kind === KIND.Duplicate;
 	const appPairs = findings.filter((f) => isPair(f) && f.left?.side !== SIDE.Utils);

@@ -51,9 +51,6 @@ const similarityOf = (left, right, cache) => {
 	return (2 * table[a.length][b.length]) / (a.length + b.length);
 };
 
-/** Below this similarity two same-form pieces are NOT the same piece. */
-const IDENTITY_FLOOR = 0.5;
-
 /** The ordered LCS over same forms — the tie-break pass for leftovers. */
 const orderedLeftovers = (left, right, usedLeft, usedRight) => {
 	const li = left.map((_, i) => i).filter((i) => !usedLeft.has(i));
@@ -122,4 +119,4 @@ const alignWeighed = (left, right) => {
 /** The plain ordered alignment (no weights) — kept for callers that ask for it. */
 const alignForms = (left, right) => orderedLeftovers(left, right, new Set(), new Set());
 
-export { alignForms, alignWeighed, formOf, similarityOf, weightOf, IDENTITY_FLOOR };
+export { alignForms, alignWeighed, formOf, similarityOf, weightOf };

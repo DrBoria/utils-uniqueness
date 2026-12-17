@@ -33,6 +33,17 @@ import { createPairTable } from "@md-code/utils/algos";
 // Values are plain strings/numbers on purpose: they travel in JSON to the page
 // and are printed in reports, so they must read well.
 
+// ═══ 0. The normalizer's identity ═══════════════════════════════════════════
+// §1.3 field 2 and §5.4: `normalizer_id` and `normalizer_version` key a form in
+// `normalized_forms`. The id is the product's normalizer slot; the version bumps
+// when the normalizer's OUTPUT changes shape, not when its internals change.
+// Version 2 removed the form keys `bigrams`, `nameGrams`, `chains`, `path`.
+// Version 3 adds §3.2 channel B: the sub-block rows of a long function, its own form unchanged.
+// Version 5: a type resolved through a module is written as `import`, never as the
+// machine path the checker resolves it to — the path leaves the form.
+const NORMALIZER_ID = 1;
+const NORMALIZER_VERSION = 5;
+
 // ═══ 1. Comparison groups ═══════════════════════════════════════════════════
 const SIGNAL = Object.freeze({
 	Signature: "signature",
@@ -228,6 +239,49 @@ const AST_RULE_OF = Object.freeze({
 // Which tree kinds mean "a branch" (the control-flow reading of a body).
 const BRANCH_KINDS = Object.freeze(new Set(["if", "for", "for-of", "while", "do-while", "switch", "cond"]));
 
+/** The short kind names the plain-tree builder emits. */
+const TREE_KIND = Object.freeze({
+	Call: "call",
+	New: "new",
+	Ident: "ident",
+	Member: "member",
+	Index: "index",
+	Jsx: "jsx",
+	JsxAttr: "jsx-attr",
+	JsxSpread: "jsx-spread",
+	JsxExpr: "jsx-expr",
+	Lit: "lit",
+	Bin: "bin",
+	Unary: "unary",
+	UnaryPost: "unary-post",
+	Cond: "cond",
+	Seq: "seq",
+	Spread: "spread",
+	Object: "object",
+	Prop: "prop",
+	Array: "array",
+	Template: "template",
+	Func: "func",
+	If: "if",
+	For: "for",
+	ForOf: "for-of",
+	While: "while",
+	DoWhile: "do-while",
+	Switch: "switch",
+	Case: "case",
+	Return: "return",
+	Throw: "throw",
+	Try: "try",
+	Catch: "catch",
+	Var: "var",
+	VarDecl: "var-decl",
+	Assign: "assign",
+	Block: "block",
+	Await: "await",
+	Yield: "yield",
+	Expr: "expr",
+});
+
 // ═══ 5c. The complete node-kind language ════════════════════════════════════
 // Every kind the plain-tree builder (playgrounds/typescript.js) can emit,
 // grouped by the role it plays. This is the single source of truth: a kind is
@@ -347,7 +401,7 @@ const FLOW_KINDS = Object.freeze(
 //
 // Frequent → rare, and the step's number IS its rarity: a `call` is in every
 // body and proves little, a `try`/`if` is rare and proves a lot. A declaration
-// is split by its KEYWORD — `const`, `let` and `var` are different facts for
+// is split by its KEYWORD — `const`, `let` and `var` are different values for
 // control flow: `let` and `var` behave alike, `const` says more, and a
 // destructuring pattern says more still. `new` is a step of its own.
 //
@@ -391,7 +445,7 @@ const flowRarity = (kind) => FLOW_RARITY[kind] ?? FLOW_RARITY_DEFAULT;
 
 /**
  * The word a reader sees for a step. A declaration carries its KEYWORD in the step
- * key (`var:const`), because `const`/`let`/`var` are three different facts; the
+ * key (`var:const`), because `const`/`let`/`var` are three different values; the
  * reader gets the keyword alone. A step inside a block keeps its path, so
  * `if/var:const` reads `if/const`.
  */
@@ -442,10 +496,9 @@ const baseKind = (kind) => (String(kind).startsWith("var:") ? "var" : String(kin
 // How close two bodies must be before they are compared / clustered at all.
 // ═══ 7. Scan defaults ════════════════════════════════════════════════════════
 // ═══ 7b. Rule identity and config file names ════════════════════════════════
-// The tool's name IS the rule name and the artifacts are named after it: a reader
-// who sees the index must be able to find the rule that wrote it. The index
-// FOLDER and FILE NAME are options (`indexPath` / `indexFile` in
-// `config/defaults.ts`), never literals.
+// The tool's name IS the rule name and the written outputs are named after it:
+// a reader who sees the index must be able to find the rule that wrote it. Where
+// the shared index lives is the controller's business, never a literal here.
 const TOOL = "utils-uniqueness";
 const PLUGIN = "md-code-utils";
 const RULE_ID = `${PLUGIN}/${TOOL}`;
@@ -469,7 +522,7 @@ const RECORD_VERSION = 4;
 
 /** Which `:`-separated field of a stored fingerprint names the record version:
  *  `fingerprintOf` writes `<version>:<record>:<digest>`, so an index can be asked
- *  whether its facts were written under the record shape this build parses. */
+ *  whether its entries were written under the record shape this build parses. */
 const RECORD_VERSION_FIELD = 1;
 
 /** The record version a stored fingerprint names, or null when it names none (an
@@ -577,7 +630,7 @@ const EXCLUDED_USAGE = Object.freeze({
 // The globals whose static method is recognised BY SYNTAX: `Object.keys(…)` names
 // `Object.prototype`'s neighbour without a type checker. Only the receiver word
 // of the identity depends on this list — an unknown receiver still classifies,
-// it just does so by the member name alone (see `entities/tree/usage-resolve.ts`).
+// it just does so by the member name alone (see `entities/tree/usage.ts`).
 const GLOBAL_OWNERS = Object.freeze(
 	new Set([
 		"AggregateError",
@@ -658,6 +711,7 @@ const CODE = Object.freeze({
 	LibHint: "libHint",
 	Composition: "composition",
 	CompositionReverse: "compositionReverse",
+	SharedUsage: "sharedUsage",
 	TrivialBody: "trivialBody",
 	AnonymousBody: "anonymousBody",
 
@@ -779,6 +833,7 @@ const OUTCOME = Object.freeze({
 // ═══ 13b. The filters, by the name they report ═══════════════════════════════
 const FILTER = Object.freeze({
 	DropAnonymous: "drop-anonymous",
+	DropSharedUsages: "drop-shared-usages",
 	DropUsages: "drop-usages",
 	DropNoStructure: "drop-no-structure",
 });
@@ -804,4 +859,4 @@ const TONE = Object.freeze({
 	Off: "off",
 });
 
-export { SIGNAL, SIGNAL_ORDER, TIER, CATEGORY, EVIDENCE_STATE, RULE, CATEGORY_RULES, VOCABULARY, STRUCTURE_RULE_OF, AST_RULE_OF, PART_MARKER, EXCLUDED_USAGE, ANONYMOUS_MARKER, BRANCH_KINDS, EXPRESSION_KINDS, JSX_KINDS, STATEMENT_KINDS, AST_KINDS, STRUCTURAL_KINDS, FLOW_KINDS, FLOW_RARITY, flowRarity, flowWord, DECLARING_KINDS, RENAMED_KINDS, REWRITE_PAIRS, isInterchangeable, baseKind, TOOL, PLUGIN, BUNDLE_LAYOUT, BUNDLE_BUILD_SCRIPT, RULE_ID, RECORD_VERSION, RECORD_VERSION_FIELD, recordVersionOf, HASH_CHARS, DIST_EXTENSIONS, ESLINT_SCRIPT, INDEX_STATES, STATE_COLD, STATE, isIndexState, type EnsureState, type IndexState, SEVERITY, PHASE, KIND, KIND_LIST, KIND_SEVERITY, severityOf, CODE, WARN_PREFIX, SIDE, MARK, ROW, OUTCOME, FILTER, ACTION, TONE, WORD_TOKEN_RE, CALL_SITE_RE, CALL_KEYWORDS, CODE_KEYWORDS, CODE_BRANCH_WORDS, GLOBAL_OWNERS };
+export { NORMALIZER_ID, NORMALIZER_VERSION, SIGNAL, SIGNAL_ORDER, TIER, CATEGORY, EVIDENCE_STATE, RULE, CATEGORY_RULES, VOCABULARY, STRUCTURE_RULE_OF, AST_RULE_OF, TREE_KIND, PART_MARKER, EXCLUDED_USAGE, ANONYMOUS_MARKER, BRANCH_KINDS, EXPRESSION_KINDS, JSX_KINDS, STATEMENT_KINDS, AST_KINDS, STRUCTURAL_KINDS, FLOW_KINDS, FLOW_RARITY, flowRarity, flowWord, DECLARING_KINDS, RENAMED_KINDS, REWRITE_PAIRS, isInterchangeable, baseKind, TOOL, PLUGIN, BUNDLE_LAYOUT, BUNDLE_BUILD_SCRIPT, RULE_ID, RECORD_VERSION, RECORD_VERSION_FIELD, recordVersionOf, HASH_CHARS, DIST_EXTENSIONS, ESLINT_SCRIPT, INDEX_STATES, STATE_COLD, STATE, isIndexState, type EnsureState, type IndexState, SEVERITY, PHASE, KIND, KIND_LIST, KIND_SEVERITY, severityOf, CODE, WARN_PREFIX, SIDE, MARK, ROW, OUTCOME, FILTER, ACTION, TONE, WORD_TOKEN_RE, CALL_SITE_RE, CALL_KEYWORDS, CODE_KEYWORDS, CODE_BRANCH_WORDS, GLOBAL_OWNERS };
