@@ -5,6 +5,13 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.8] - 2026-12-22
+
+### Changed
+
+- Analyzer architecture and report updates.
+- `@md-code/components` `^0.0.5`, `@md-code/sections` `^0.0.6`, `@md-code/utils` `^0.0.5`, new `@md-code/eslint-plugin` `^0.0.2` dependency.
+
 ## [0.3.7] - 2026-12-06
 
 ### Changed
