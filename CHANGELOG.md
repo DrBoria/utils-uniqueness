@@ -5,6 +5,13 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.10] - 2026-12-22
+
+### Fixed
+
+- Re-released against `@md-code/eslint-plugin` `^0.0.4` so fresh installs receive the
+  corrected published manifest (`@md-code/utils` `^0.0.5`, no workspace protocol).
+
 ## [0.3.9] - 2026-12-22
 
 ### Fixed
