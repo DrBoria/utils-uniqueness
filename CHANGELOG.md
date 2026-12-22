@@ -5,6 +5,15 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.9] - 2026-12-22
+
+### Fixed
+
+- Restored canonical `utilsFolder` option: pairs are oriented app → canon, inner/outer layers are respected, and folders outside the lint root are scanned.
+- Restored `tsconfig` option and made `reportHtmlPath` explicitly opt-in (accepts `false`).
+- README rewritten for `uuPlugin` + `createEslintPlugin`/`createSagaRule` wiring and current options.
+- Shared shell fixes included: ESLint `ConfigArray` scope, default settings and opt-in HTML report (`@md-code/eslint-plugin` `^0.0.3`).
+
 ## [0.3.8] - 2026-12-22
 
 ### Changed

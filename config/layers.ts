@@ -45,6 +45,8 @@ export interface UuLayerPayload extends UuPolicy {
 	readonly ignoredMembers: readonly string[];
 	/** The config's known-duplicates globs — part of the L3 payload (§5). */
 	readonly knownDuplicates: readonly string[];
+	/** The config's canonical reference folders — part of the L3 payload (§2.4 orientation). */
+	readonly utilsFolder: readonly string[];
 	readonly policyVersion: number;
 }
 
@@ -78,6 +80,7 @@ export const uuLayerHashes = (payload: UuLayerPayload): NamespaceLayerHashes => 
 		ignoredMembers: payload.ignoredMembers,
 		knownDuplicates: payload.knownDuplicates,
 		containmentThreshold: payload.containmentThreshold,
+		utilsFolder: payload.utilsFolder,
 	}),
 	l4Policy: hashConfigLayer(UU_NAMESPACE, "l4-policy", {
 		policyVersion: payload.policyVersion,
