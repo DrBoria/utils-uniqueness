@@ -1,0 +1,24 @@
+{
+	"findings": [
+		{
+			"path": "b.ts",
+			"line": 87,
+			"code": "duplicatedPart"
+		},
+		{
+			"path": "b.ts",
+			"line": 87,
+			"code": "duplicate"
+		},
+		{
+			"path": "b.ts",
+			"line": 105,
+			"code": "duplicatedPart"
+		},
+		{
+			"path": "b.ts",
+			"line": 143,
+			"code": "groupOfDuplicates"
+		}
+	]
+}

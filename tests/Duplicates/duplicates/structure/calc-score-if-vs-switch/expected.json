@@ -1,0 +1,12 @@
+{
+        "findings": [
+                {
+                        "path": "a.ts",
+                        "line": 1,
+                        "code": "duplicate",
+                        "severity": 2,
+                        "confidence": 0.70,
+                        "topSign": "structure"
+                }
+        ]
+}

@@ -1,221 +1,183 @@
 "use strict";
 
-// ── GROUP 1 · SIGNATURE — the interface of the function ─────────────────────
+// packages/utils-uniqueness/matcher/signature.ts — signature category only (§4.1).
 //
-// What is compared: the parameter TYPES by position, the declared RETURN TYPE,
-// the RETURN VALUES the body hands back, the NAMES the body declares and the
-// WORDS of the function name. Every comparison becomes one OBSERVATION; the
-// engine turns the observations into a verdict.
-//
-// Parameter NAMES are labels, never part of the copy's interface: a named copy is still a copy. A
-// weak type match (`any` / `unknown` on one side) is a `partial`, not a match.
+// What is compared: declared name, param types, return type, return value, and —
+// from §5 «Шаг 2» — the declared NAMES with their places: a name rule pairs the
+// names the signature declares or receives (`signature.names`, the codec's list)
+// by name, and every match/mismatch carries the origin of each side's element
+// (§5.0 «Место наблюдения»). From tap.ts: UuRecordForm.signature =
+// { declaredName, paramTypes[], returnType, names[] }.
+// §4.1 shows 7 observations: declaredName, 4×paramType, returnType, returnValue.
+// The name rules (paramName, variableName, nestedFunctionName, destructuringName)
+// add one observation per name the signature declares or receives (§5, «Шаг 2»):
+// `x = 1` when the names are equal, `0` otherwise — an exact string compare, no
+// similarity function (§4.1's nameSimilarity stays on `declaredName` only).
 
-import { compareObjects } from "@md-code/utils-uniqueness/normalizer/object";
-import { nameSimilarity } from "@md-code/utils-uniqueness/normalizer/words";
-import { CATEGORY, RULE, EVIDENCE_STATE } from "@md-code/utils-uniqueness/constants";
-import type { EvidenceState, Observation } from "@md-code/utils/evidence/scoring";
+import type { Observation } from "@md-code/utils/evidence/scoring";
+import { observed, placeOf } from "@md-code/utils/evidence/scoring";
+import type { DeclaredNameIr } from "@md-code/utils/normalize/ast";
+import { nameSimilarity } from "@md-code/utils/text/fuzzy";
 
-/** One comparison as the engine reads it: state plus the number it carries. */
-const observed = (rule: string, state: EvidenceState, x: number | undefined, correlationKey: string, at?: number): Observation =>
-	state === EVIDENCE_STATE.Match || state === EVIDENCE_STATE.Mismatch || state === EVIDENCE_STATE.Partial
-		? { category: CATEGORY.Signature, rule, state, x, correlationKey, at }
-		: { category: CATEGORY.Signature, rule, state, correlationKey, at };
+const CATEGORY = "signature";
 
-/** The state a deep coefficient turns into (1 = same, 0.5 = weak, 0 = different). */
-const stateOfDegree = (degree: number): EvidenceState => (degree === 1 ? EVIDENCE_STATE.Match : degree > 0 ? EVIDENCE_STATE.Partial : EVIDENCE_STATE.Mismatch);
-
-// ── ASYNC IS A MECHANISM, NOT AN OPERATION ─────────────────────────────────
-// An `async` function and a `.then` chain are the same work through the same
-// Promise boundary. When exactly one side is `async`, the declared `Promise<T>`
-// on one side and `T` on the other is the value handed back through that
-// boundary — so both are compared UNWRAPPED, and their wrapper never refutes.
-const unwrapPromise = (text: unknown): string => {
-	let inner = String(text ?? "").trim();
-	for (;;) {
-		const match = /^Promise\s*<([\s\S]*)>$/i.exec(inner);
-		if (!match) return inner;
-		inner = match[1].trim();
-	}
-};
-
-/** The structured tree with any `Promise<…>` wrapper removed (the value handed back). */
-const unwrapPromiseNode = (node: unknown): unknown => {
-	const typed = node as { kind?: string; name?: unknown; args?: unknown[] } | null;
-	if (typed && typed.kind === "generic" && String(typed.name).toLowerCase() === "promise" && (typed.args ?? []).length > 0) {
-		return unwrapPromiseNode(typed.args?.[0]);
-	}
-
-	return node;
-};
-
-// ── ONE COMPARATOR FOR EVERY TYPE ─────────────────────────────────────────
-// A return value, a parameter type and a declared return type are compared by the
-// SAME deep comparator over the structured trees the checker produced. When a side
-// has no tree, the DISPLAY text is compared for exact equality — never parsed.
-const typesCompare = (leftNode: unknown, leftText: unknown, rightNode: unknown, rightText: unknown): number => {
-	if (leftNode && rightNode) return compareObjects(leftNode, rightNode);
-	const flat = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
-
-	return flat(leftText) === flat(rightText) ? 1 : 0;
-};
-
-/** The DISPLAY share of the returned values (the report paints it; the score does not read it). */
-const returnsSimOf = (a: readonly ValueLike[] | undefined, b: readonly ValueLike[] | undefined): number => {
-	const left = a ?? [];
-	const right = b ?? [];
-	const total = Math.max(left.length, right.length);
-	if (total === 0) return 1;
-
-	let sum = 0;
-	for (let at = 0; at < total; at += 1) {
-		const here = left[at];
-		const there = right[at];
-		if (here && there) sum += typesCompare(here.typeNode, here.type, there.typeNode, there.type);
-	}
-
-	return sum / total;
-};
-
-interface ValueLike {
-	typeNode?: unknown;
-	type?: unknown;
-	role?: unknown;
+/** One origin span as the form carries it: line and column, plus its end when known. */
+interface OriginLike {
+	readonly line: number;
+	readonly column: number;
+	readonly lineEnd?: number;
+	readonly columnEnd?: number;
 }
 
-interface SignatureLike {
-	params?: readonly { type?: unknown; typeNode?: unknown }[];
-	returns?: { type?: unknown; typeNode?: unknown; values?: readonly ValueLike[] };
-	flags?: { async?: boolean };
+/** One name of the signature with its origin: the codec's `DeclaredNameIr`
+ * (kind, name, origin, destructured), read from the declarations, not listed. */
+interface SignatureName {
+	readonly kind: DeclaredNameIr["kind"];
+	readonly name: string;
+	readonly origin: DeclaredNameIr["origin"];
+	readonly destructured: boolean;
 }
 
-interface NamedLike {
-	signature?: SignatureLike;
-	name?: string;
+interface Signature {
+	readonly declaredName: string;
+	readonly paramTypes: readonly string[];
+	readonly returnType: string;
+	readonly names: readonly SignatureName[];
+	/** Where the declared name itself was written (§5.0: the place of the
+	 *  `declaredName` observation). */
+	readonly nameOrigin?: OriginLike;
+	/** The declared type of each parameter with the origin of its annotation
+	 * (§5.0: the `paramType` observation carries the element's place); an
+	 * annotation the source does not write has no origin — its side stays out of
+	 * the observation. */
+	readonly typeElements?: readonly { readonly name: string; readonly origin: OriginLike | null }[];
+	/** The return type text and the origin of its annotation (`returnType` place). */
+	readonly returnTypeElement?: { readonly name: string; readonly origin: OriginLike | null } | undefined;
 }
 
-/** The declared return type as text and node, on one side. */
-const declaredOf = (side: SignatureLike | undefined) => {
-	const type = String(side?.returns?.type ?? "")
-		.replace(/\s+/g, " ")
-		.trim()
-		.toLowerCase();
+interface Forms {
+	readonly signature?: Signature;
+}
 
-	return { type, node: side?.returns?.typeNode ?? null, present: type !== "" && type !== "?" };
-};
-
-/**
- * Every fact the signature compares, computed ONCE — the score and the report
- * read the same pairing, so a matched value can never draw as unmatched.
- */
-const signatureReadings = (candidate: NamedLike, canon: NamedLike) => {
-	const cs = candidate?.signature;
-	const ns = canon?.signature;
-	const asyncMismatch = !!cs?.flags?.async !== !!ns?.flags?.async;
-	const leftParams = cs?.params ?? [];
-	const rightParams = ns?.params ?? [];
-	const params = [];
-	for (let at = 0; at < Math.max(leftParams.length, rightParams.length); at += 1) {
-		const left = leftParams[at] ?? null;
-		const right = rightParams[at] ?? null;
-		const cmp = left && right ? typesCompare(left.typeNode, left.type, right.typeNode, right.type) : 0;
-		params.push({ index: at, left, right, cmp, same: cmp === 1 });
-	}
-
-	const leftType = declaredOf(cs);
-	const rightType = declaredOf(ns);
-	const unwrap = (side: { type: string; node: unknown }) =>
-		asyncMismatch ? { text: unwrapPromise(side.type), node: unwrapPromiseNode(side.node) } : { text: side.type, node: side.node };
-	const here = unwrap(leftType);
-	const there = unwrap(rightType);
-	const returnTypeCmp =
-		leftType.present && rightType.present ? typesCompare(here.node, here.text, there.node, there.text) : 0;
-
-	const leftValues = cs?.returns?.values ?? [];
-	const rightValues = ns?.returns?.values ?? [];
-	const compareValues = (a: ValueLike, b: ValueLike): number =>
-		typesCompare(unwrapPromiseNode(a?.typeNode), unwrapPromise(a?.type), unwrapPromiseNode(b?.typeNode), unwrapPromise(b?.type));
-	const valuePairs = [];
-	const rightUsed = new Set<number>();
-	let matchedReturns = 0;
-	for (let at = 0; at < leftValues.length; at += 1) {
-		const own = leftValues[at] as ValueLike;
-		let best = 0;
-		let bestAt = -1;
-		for (let other = 0; other < rightValues.length; other += 1) {
-			if (rightUsed.has(other)) continue;
-			const value = compareValues(own, rightValues[other] as ValueLike);
-			if (value > best) {
-				best = value;
-				bestAt = other;
-			}
+/** Pair two name lists by name: equal names get `match` with both sides'
+ * origins; a name the right side lacks is a `mismatch` on the left's origin,
+ * and vice versa (§5.0: a mismatch carries the side the element is on). One
+ * observation per NAME, in the left's order then the right's surplus. The
+ * place numbers are the origin's own (0-based, like TypeScript's). */
+const matchNames = (
+	rule: string,
+	left: readonly SignatureName[],
+	right: readonly SignatureName[],
+	out: Observation[],
+): void => {
+	const takenRight = new Set<number>();
+	for (const element of left) {
+		const index = right.findIndex((candidate, position) => !takenRight.has(position) && candidate.name === element.name);
+		if (index < 0) {
+			out.push(observed(CATEGORY, rule, "mismatch", 0, element.name, { a: placeOf(element.origin) }));
+			continue;
 		}
-		if (bestAt >= 0) rightUsed.add(bestAt);
-		if (bestAt >= 0 && best === 1) matchedReturns += 1;
-		valuePairs.push({ leftIndex: at, rightIndex: bestAt, cmp: bestAt >= 0 ? best : 0, same: bestAt >= 0 && best === 1 });
+		takenRight.add(index);
+		out.push(observed(CATEGORY, rule, "match", 1, element.name, {
+			a: placeOf(element.origin),
+			b: placeOf(right[index]!.origin),
+		}));
 	}
-
-	return {
-		asyncMismatch,
-		params,
-		returnType: {
-			left: leftType.type,
-			right: rightType.type,
-			leftPresent: leftType.present,
-			rightPresent: rightType.present,
-			present: leftType.present || rightType.present,
-			cmp: returnTypeCmp,
-			same: returnTypeCmp === 1,
-		},
-		leftValues,
-		rightValues,
-		valuePairs,
-		matchedReturns,
-		rightUsed,
-	};
+	for (let position = 0; position < right.length; position += 1) {
+		if (takenRight.has(position)) continue;
+		const element = right[position]!;
+		out.push(observed(CATEGORY, rule, "mismatch", 0, element.name, { b: placeOf(element.origin) }));
+	}
 };
 
-// ── NAMES THE BODY DECLARES ────────────────────────────────────────────────
-// The §2.3 form carries the NAME'S Q-GRAMS, not a list of every declared name
-// site, so the declared-name rule has no multiset to read and produces no
-// observation here. The name itself is compared as WORDS (`nameSimilarity` reads
-// `candidate.name`), below.
+const matchSignature = (
+	leftForms: readonly { readonly signature?: Signature }[],
+	rightForms: readonly { readonly signature?: Signature }[]
+): readonly Observation[] => {
+	const leftSig = leftForms[0]?.signature;
+	const rightSig = rightForms[0]?.signature;
 
-/** Every signature observation of one pair. A fragment has no interface of its own. */
-const signatureObservations = (candidate: NamedLike, canon: NamedLike): Observation[] => {
-	const readings = signatureReadings(candidate, canon);
-	const fragment = (candidate as { partial?: boolean })?.partial === true;
+	if (leftSig === undefined || rightSig === undefined) {
+		return [observed(CATEGORY, "signature", "unavailable", 0)];
+	}
+
 	const out: Observation[] = [];
-	const line = Number((candidate as { line?: number }).line ?? 0);
+	// The declared name is a closeness, not an equality: `joinPath` and `combinePath`
+	// share the word `path` (and a spelling), so a body that was renamed keeps a name
+	// `match` with evidence < 1 (§4.1; closeness is `match` with x < 1). The place of
+	// the name is where the signature's declared name itself was written (§5 «Шаг 2»:
+	// `declaredName` — имя функции); the codec carries it in `signature.nameOrigin`.
+	const leftNameOrigin = (leftSig as { readonly nameOrigin?: OriginLike }).nameOrigin;
+	const rightNameOrigin = (rightSig as { readonly nameOrigin?: OriginLike }).nameOrigin;
+	const nameScore = leftSig.declaredName === rightSig.declaredName
+		? 1
+		: nameSimilarity(leftSig.declaredName, rightSig.declaredName);
+	const declaredKey =
+		leftSig.declaredName === rightSig.declaredName
+			? leftSig.declaredName
+			: `${leftSig.declaredName}~${rightSig.declaredName}`;
+	out.push(
+		observed(
+			CATEGORY,
+			"declaredName",
+			nameScore > 0 ? "match" : "mismatch",
+			nameScore,
+			declaredKey === "" ? undefined : declaredKey,
+			{
+				a: leftNameOrigin === undefined ? undefined : placeOf(leftNameOrigin),
+				b: rightNameOrigin === undefined ? undefined : placeOf(rightNameOrigin),
+			},
+		),
+	);
 
-	if (!fragment) {
-		readings.params.forEach((reading) => {
-			const key = `param:${reading.index}`;
-			out.push(
-				reading.left && reading.right
-					? observed(RULE.ParamType, stateOfDegree(reading.cmp), reading.cmp, key, line)
-					: observed(RULE.ParamType, EVIDENCE_STATE.Mismatch, 0, key, line),
-			);
-		});
-		if (readings.returnType.present) {
-			out.push(observed(RULE.ReturnType, stateOfDegree(readings.returnType.cmp), readings.returnType.cmp, "returnType", line));
-		}
-		readings.leftValues.forEach((_value, index) => {
-			const pair = readings.valuePairs[index];
-			const key = `return:${index}`;
-			out.push(pair && pair.rightIndex >= 0 ? observed(RULE.ReturnValue, stateOfDegree(pair.cmp), pair.cmp, key, line) : observed(RULE.ReturnValue, EVIDENCE_STATE.Mismatch, 0, key, line));
-		});
-		readings.rightValues.forEach((_value, index) => {
-			if (!readings.rightUsed.has(index)) out.push(observed(RULE.ReturnValue, EVIDENCE_STATE.Mismatch, 0, `return:${index}`, line));
-		});
+	const paramCount = Math.min(leftSig.paramTypes.length, rightSig.paramTypes.length);
+	for (let i = 0; i < paramCount; i += 1) {
+		const match = leftSig.paramTypes[i] === rightSig.paramTypes[i];
+		const leftTypeAt = leftSig.typeElements?.[i];
+		const rightTypeAt = rightSig.typeElements?.[i];
+		const leftPlace = placeOf(leftTypeAt?.origin);
+		const rightPlace = placeOf(rightTypeAt?.origin);
+		// An element only exists when the source writes one (§5.0 «Наблюдение — на
+		// элемент, а не на правило»): with no annotation on EITHER side there is no
+		// element, so no observation — a placeless `match`/`mismatch` would have
+		// nothing to carry a place and the blob would be rejected by §3.2 rule 3.
+		if (leftPlace === undefined && rightPlace === undefined) continue;
+		const typeKey = match ? (leftSig.paramTypes[i] ?? "") : `${leftSig.paramTypes[i]}~${rightSig.paramTypes[i]}`;
+		out.push(observed(CATEGORY, "paramType", match ? "match" : "mismatch", match ? 1 : 0, typeKey === "" ? undefined : typeKey, {
+			a: leftPlace,
+			b: rightPlace,
+		}));
 	}
 
-	const words = nameSimilarity(candidate?.name ?? "", canon?.name ?? "");
-	const total = Math.max(words.left.length, words.right.length);
-	for (let index = 0; index < total; index += 1) {
-		out.push(observed(RULE.NameWord, index < words.common.length ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, index < words.common.length ? 1 : 0, "name", line));
+	const retMatch = leftSig.returnType === rightSig.returnType;
+	const retLeft = placeOf(leftSig.returnTypeElement?.origin);
+	const retRight = placeOf(rightSig.returnTypeElement?.origin);
+	if (retLeft !== undefined || retRight !== undefined) {
+		const retKey = retMatch ? leftSig.returnType : `${leftSig.returnType}~${rightSig.returnType}`;
+		out.push(
+			observed(
+				CATEGORY,
+				"returnType",
+				retMatch ? "match" : "mismatch",
+				retMatch ? 1 : 0,
+				retKey === "" ? undefined : retKey,
+				{
+					a: retLeft,
+					b: retRight,
+				},
+			),
+		);
 	}
+
+	// The four name rules (§5, «Шаг 2»): one per name the signature declares or
+	// receives, each by kind — a param, a body binding, a nested function, a
+	// destructured local. `x = 1` when the names are equal, `0` otherwise.
+	matchNames("paramName", leftSig.names.filter((name) => name.kind === "param"), rightSig.names.filter((name) => name.kind === "param"), out);
+	matchNames("variableName", leftSig.names.filter((name) => name.kind === "var"), rightSig.names.filter((name) => name.kind === "var"), out);
+	matchNames("nestedFunctionName", leftSig.names.filter((name) => name.kind === "function"), rightSig.names.filter((name) => name.kind === "function"), out);
+	matchNames("destructuringName", leftSig.names.filter((name) => name.destructured), rightSig.names.filter((name) => name.destructured), out);
 
 	return out;
 };
 
-export { signatureReadings, signatureObservations, returnsSimOf, stateOfDegree, typesCompare };
+export { matchSignature };

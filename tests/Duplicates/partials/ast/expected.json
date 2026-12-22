@@ -1,0 +1,14 @@
+{
+	"findings": [
+		{
+			"path": "a.ts",
+			"line": 1,
+			"code": "duplicate"
+		},
+		{
+			"path": "b.ts",
+			"line": 80,
+			"code": "duplicate"
+		}
+	]
+}

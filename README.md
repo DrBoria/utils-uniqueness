@@ -98,7 +98,7 @@ the tool.
 | `confidence`        | `{ alpha: 1, beta: 1, m: 5, penaltyExponent: 1, decay: 0.5 }`                  | How agreement turns into confidence: small evidence is trusted less than a large one.                                                               |
 | `decision`          | `{ threshold: 0.41 }`                                                         | The one cut: a pair is a finding when its score reaches it.                                                                                        |
 | `utilsFolder`       | `[]`                                                                          | Folders holding the canonical utils, relative to the lint root; a folder may leave it (`../../packages/utils`). Empty means every file is a candidate and a canon. |
-| `knownDuplicates`   | `[]`                                                                          | Pairs that must never be reported. The schema accepts a list of strings; see the note below.                                                       |
+| `knownDuplicates`   | `[]`                                                                          | The path globs whose duplicates are already known. A file matching one glob and its candidate matching a different glob are a declared pair — refused; the same glob or no match keeps reporting. |
 | `groupMinMembers`   | `3`                                                                           | How many owners of one duplicate make a group of duplicates. Two is the floor: two functions are an ordinary pair.                                  |
 | `tsconfig`          | `null`                                                                        | `tsconfig.json` used to resolve paths and aliases while parsing; `null` is ts-morph's default.                                                    |
 | `overviewPath`      | `false`                                                                       | **Off by default — no page is written.** Name a path to turn the HTML page on (needs the optional `@md-code/sections` peer).                        |
@@ -113,11 +113,6 @@ the tool.
 
 An unknown category or rule id inside `categories` is a configuration error too, never a
 silently ignored weight.
-
-> **`knownDuplicates` — known gap.** The matcher (`config/paths.ts`) reads
-> `[globA, globB]` pairs, but the schema declares the list as a list of strings, so a
-> pair cannot be written through the ESLint config. Leave the list empty until the two
-> agree.
 
 ### The verdict, in the option's own terms
 

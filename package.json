@@ -25,8 +25,6 @@
   "engines": {
     "node": ">=22.13.0"
   },
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
   "files": [
     "dist/",
     "report/user-report/src/",
@@ -34,21 +32,31 @@
     "CHANGELOG.md"
   ],
   "exports": {
-    ".": "./dist/index.js",
-    "./plugin": "./dist/index.js",
-    "./config/defaults": "./dist/config/defaults.js",
-    "./config/paths": "./dist/config/paths.js",
-    "./matcher": "./dist/matcher/index.js",
-    "./filter": "./dist/filter/index.js",
-    "./normalizer/record": "./dist/normalizer/record.js",
-    "./rules": "./dist/rules/index.js",
-    "./report/errorTypes/codes": "./dist/report/errorTypes/codes/index.js",
-    "./report": "./dist/report/index.js",
-    "./package.json": "./package.json",
-    "./*": "./dist/*.js",
-    "./*.js": "./dist/*.js"
+    ".": "./dist/plugin.js",
+    "./config/schema": "./dist/config/schema.js",
+    "./config/layers": "./dist/config/layers.js",
+    "./config/framework": "./dist/config/framework.js",
+    "./normalize/tap": "./dist/normalize/tap.js",
+    "./normalize/keys": "./dist/normalize/keys.js",
+    "./index/spec": "./dist/index/spec.js",
+    "./matcher/run": "./dist/matcher/run.js",
+    "./matcher/signature": "./dist/matcher/signature.js",
+    "./matcher/structure": "./dist/matcher/structure.js",
+    "./matcher/ast": "./dist/matcher/ast.js",
+    "./matcher/control-flow": "./dist/matcher/control-flow.js",
+    "./filter/no-structure": "./dist/filter/no-structure.js",
+    "./filter/anonymous": "./dist/filter/anonymous.js",
+    "./filter/usages": "./dist/filter/usages.js",
+    "./filter/known-duplicates": "./dist/filter/known-duplicates.js",
+    "./filter/shared-usages": "./dist/filter/shared-usages.js",
+    "./filter/owner-part": "./dist/filter/owner-part.js",
+    "./decision-maker/decide": "./dist/decision-maker/decide.js",
+    "./report/format": "./dist/report/format.js",
+    "./report/page": "./dist/report/page.js",
+    "./package.json": "./package.json"
   },
   "dependencies": {
+    "@md-code/components": "workspace:^",
     "@md-code/sections": "workspace:^",
     "@md-code/utils": "workspace:^",
     "@md-code/eslint-plugin": "workspace:^",
@@ -61,11 +69,10 @@
     "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,css,json}\" --ignore-path ../../.prettierignore",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.json && npm run prebuild:report",
-    "prebuild:report": "node scripts/build-report-bundle.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --no-file-parallelism",
     "lint": "eslint .",
-    "prepublishOnly": "npm run build && vitest run --no-file-parallelism"
+    "prebuild:report": "node scripts/build-report-bundle.mjs"
   },
   "peerDependencies": {
     "eslint": ">=9.30.0"

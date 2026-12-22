@@ -1,142 +1,191 @@
 "use strict";
 
-// ── GROUP 4 · CONTROL FLOW — the ordered steps of the body ──────────────────
+// packages/utils-uniqueness/matcher/control-flow.ts — control-flow category only (§4.4).
 //
-// The question is the RUN, not the bag: which constructs happen in the same order
-// on both sides. One observation per step of the LARGER sequence, after a
-// weighted longest-common-subsequence alignment:
-//
-//   · paired equal kinds            → `match`   (x = 1)
-//   · paired interchangeable kinds  → `partial` (x = 0.5): an `if` written as a
-//     `cond`, a `for` as a `for-of`, a `new` as a `call`, a `throw` as a `return`;
-//   · an unpaired step              → `mismatch` (it was compared; nothing on the
-//     other side lines up with it).
-//
-// A declaration's KEYWORD is a fact of its own (`controlFlow.varKeyword`): two
-// paired declarations agree only when they declare the same way.
-// No run decay and no rarity weights: the engine's volume arithmetic owns all of
-// that, and this group only says what happened in what order.
-//
-// A construct that names a declaration BOTH sides merely use is a usage, not a copy: its observation is `notApplicable` (the same rule as in `ast`).
+// What is compared: the step sequences by their longest common subsequence, and
+// the var keywords count. From tap.ts: UuRecordForm.controlFlow = { steps,
+// varKeywords, varElements }. §4.4 `stepKind`: the LCS alignment of the two step
+// chains — one `match` observation (x = 1) per aligned step, one `mismatch`
+// observation (x = 0) per step of one chain the other does not reach; every
+// observation carries the origin of each side's step (§5.0), so the LCS walks
+// the ALIGNED indices, not merely the length. §4.4 `varKeyword`: the multiset
+// comparison per element — min-count matches (x = 1), surplus mismatches (x = 0)
+// — each with the origin of its `var` declaration. Both read the words of the
+// NORMAL form the tap projected (layer 2), never the source's spelling.
 
-import { CATEGORY, RULE, EVIDENCE_STATE, baseKind, flowRarity, isInterchangeable } from "@md-code/utils-uniqueness/constants";
-import type { Observation } from "@md-code/utils/evidence/scoring";
+import type { ReadonlyCounter } from "@md-code/utils/collection/counter";
+import type { Observation, Place } from "@md-code/utils/evidence/scoring";
+import { observed, placeOf } from "@md-code/utils/evidence/scoring";
+import type { UuAstElement } from "../normalize/keys";
 
-/** The ordered control-flow steps one side carries, as the form names them. */
-interface FlowLike {
-	readonly steps?: readonly string[];
+const CATEGORY = "control-flow";
+
+interface ControlFlow {
+	readonly steps: readonly string[];
+	readonly varKeywords: ReadonlyCounter;
+	readonly varElements?: readonly UuAstElement[];
 }
 
-/** The ordered step kinds of one side — the list the alignment reads, from the form. */
-const stepsOf = (entity: FlowLike): readonly string[] => entity?.steps ?? [];
+/** The record-form slice this matcher reads: the control-flow view and the step elements beside it. */
+interface ControlFlowForm {
+	readonly controlFlow?: ControlFlow;
+	readonly stepElements?: readonly UuAstElement[];
+}
 
-/** The bare step keys of one side. */
-const keysOf = (entity: FlowLike): string[] => [...stepsOf(entity)];
+/** The place of one element, or `undefined` when the form carries none (never a stand-in). */
+const placeOfElement = (element: UuAstElement | undefined): Place | undefined =>
+	element === undefined ? undefined : placeOf(element.origin);
 
-/** The weight one step's kind carries when the alignment orders two runs. */
-const weightsOf = (left: readonly string[], right: readonly string[]): Map<string, number> => {
-	const weight = new Map<string, number>();
-	for (const kind of [...left, ...right]) weight.set(kind, flowRarity(kind));
+/** Both sides' places for a matched pair; a missing side drops the pair's places entirely. */
+const pairPlacesOf = (
+	left: UuAstElement | undefined,
+	right: UuAstElement | undefined,
+): { readonly a?: Place; readonly b?: Place } | undefined => {
+	if (left === undefined || right === undefined) return undefined;
 
-	return weight;
+	return { a: placeOf(left.origin), b: placeOf(right.origin) };
 };
 
-/** Two steps are the SAME kind; a declaration's keyword is compared by its own rule. */
-const sameStep = (a: string, b: string): boolean => a === b || (a.startsWith("var:") && b.startsWith("var:"));
-
-/** Two steps are a MECHANISM REWRITE of one another (`if` ↔ `cond`, `new` ↔ `call`). */
-const rewriteStep = (a: string, b: string): boolean => a !== b && isInterchangeable(baseKind(a), baseKind(b));
-
-/** What one correspondence proves: a full match is worth one step, a rewrite half. */
-const worthOf = (a: string, b: string): number => (sameStep(a, b) ? 1 : rewriteStep(a, b) ? 0.5 : 0);
-
 /**
- * WHICH steps correspond: the heaviest ordered run of matching steps. A match is
- * worth one, a rewrite half, so two equal steps outrank two rewrites.
+ * The LCS of the two step chains, ALIGNED: `pairs` is one pair per element of the
+ * LCS — and, unlike a bare length, the pairs know WHICH elements they joined.
+ * The chains are the step WORDS of the normal form, so two bodies written with
+ * the same steps agree whatever order of spelling they were written in.
  */
-const alignSteps = (left: readonly string[], right: readonly string[], weight: Map<string, number> | null = null): [number, number][] => {
-	const cols = right.length + 1;
-	const value = new Float64Array((left.length + 1) * cols);
-	const cell = (i: number, j: number) => i * cols + j;
-	const pairWorth = (a: string, b: string) => worthOf(a, b) * (weight?.get(a) ?? 1);
+interface ChainAlignment {
+	readonly pairs: readonly { readonly left: number; readonly right: number }[];
+	readonly left: number;
+	readonly right: number;
+}
+
+/** The standard two-row dynamic program, then the aligned back-walk. */
+const alignChains = (left: readonly string[], right: readonly string[]): ChainAlignment => {
+	const rows: number[][] = [];
+	for (let i = 0; i <= left.length; i += 1) rows.push(new Array<number>(right.length + 1).fill(0));
 	for (let i = 1; i <= left.length; i += 1) {
 		for (let j = 1; j <= right.length; j += 1) {
-			const one = left[i - 1] as string;
-			const two = right[j - 1] as string;
-			value[cell(i, j)] =
-				worthOf(one, two) > 0
-					? value[cell(i - 1, j - 1)] + pairWorth(one, two)
-					: Math.max(value[cell(i - 1, j)], value[cell(i, j - 1)]);
+			rows[i]![j] =
+				left[i - 1] === right[j - 1] ? rows[i - 1]![j - 1]! + 1 : Math.max(rows[i - 1]![j]!, rows[i]![j - 1]!);
 		}
 	}
-	const pairs: [number, number][] = [];
+	const pairs: { left: number; right: number }[] = [];
 	let i = left.length;
 	let j = right.length;
 	while (i > 0 && j > 0) {
-		const one = left[i - 1] as string;
-		const two = right[j - 1] as string;
-		if (worthOf(one, two) > 0) {
-			pairs.push([i - 1, j - 1]);
+		if (left[i - 1] === right[j - 1] && rows[i]![j] === rows[i - 1]![j - 1]! + 1) {
+			pairs.push({ left: i - 1, right: j - 1 });
 			i -= 1;
 			j -= 1;
 			continue;
 		}
-		if (value[cell(i - 1, j)] >= value[cell(i, j - 1)]) i -= 1;
+		const goUp = rows[i - 1]![j]!;
+		if (i > 0 && goUp >= rows[i]![j - 1]!) i -= 1;
 		else j -= 1;
 	}
-
-	return pairs.reverse();
+	pairs.reverse();
+	return { pairs, left: left.length, right: right.length };
 };
 
-/** The keyword a declaration step carries (`var:const` → `const`), if any. */
-const keywordOf = (kind: string): string | null => (kind.startsWith("var:") ? kind.slice(4) : null);
+const matchControlFlow = (
+	leftForms: readonly ControlFlowForm[],
+	rightForms: readonly ControlFlowForm[]
+): readonly Observation[] => {
+	const leftCF = leftForms[0]?.controlFlow;
+	const rightCF = rightForms[0]?.controlFlow;
 
-/** Every control-flow observation of one pair. */
-const controlFlowObservations = (candidate: FlowLike, canon: FlowLike): Observation[] => {
-	const left = stepsOf(candidate);
-	const right = stepsOf(canon);
-	const pairs = alignSteps(left, right);
+	if (leftCF === undefined || rightCF === undefined) {
+		return [observed(CATEGORY, "control-flow", "unavailable", 0)];
+	}
+	if (leftCF.steps.length === 0 && rightCF.steps.length === 0) {
+		return [observed(CATEGORY, "control-flow", "notApplicable", 0)];
+	}
+
 	const out: Observation[] = [];
+	const leftElements = leftCF.varElements ?? [];
+	const rightElements = rightCF.varElements ?? [];
 
-	for (const [i, j] of pairs) {
-		const one = left[i] as string;
-		const two = right[j] as string;
-		const same = sameStep(one, two);
-		out.push({
-			category: CATEGORY.ControlFlow,
-			rule: RULE.StepKind,
-			state: same ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Partial,
-			x: same ? 1 : 0.5,
-			correlationKey: String(j),
-			at: j,
-		});
-		const keywordOne = keywordOf(one);
-		const keywordTwo = keywordOf(two);
-		if (keywordOne !== null && keywordTwo !== null) {
-			out.push({
-				category: CATEGORY.ControlFlow,
-				rule: RULE.VarKeyword,
-				state: keywordOne === keywordTwo ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch,
-				x: keywordOne === keywordTwo ? 1 : 0,
-				correlationKey: `kw:${j}`,
-				at: j,
-			});
+	// stepKind — the LCS alignment of the two step chains: every aligned (paired)
+	// step is one `match` observation with x = 1 and BOTH sides' steps' origins,
+	// every step of one chain the other does not reach is one `mismatch`
+	// observation with x = 0 and that step's origin (§4.4, §5.0). The step elements
+	// come from the form's `stepElements` (the tap filled them with the codec's
+	// origins); when a form carries none the observation has no place at all.
+	const alignment = alignChains(leftCF.steps, rightCF.steps);
+	const pairedLeft = new Set(alignment.pairs.map((pair) => pair.left));
+	const pairedRight = new Set(alignment.pairs.map((pair) => pair.right));
+	const leftSteps = leftForms[0]?.stepElements ?? [];
+	const rightSteps = rightForms[0]?.stepElements ?? [];
+	const stepNameOf = (element: UuAstElement | undefined, fallback: string | undefined): string | undefined => {
+		const name = element?.name ?? fallback ?? "";
+		return name === "" ? undefined : name;
+	};
+	for (const pair of alignment.pairs) {
+		out.push(
+			observed(
+				CATEGORY,
+				"stepKind",
+				"match",
+				1,
+				stepNameOf(leftSteps[pair.left], leftCF.steps[pair.left]),
+				pairPlacesOf(leftSteps[pair.left], rightSteps[pair.right]),
+			),
+		);
+	}
+	for (let index = 0; index < leftCF.steps.length; index += 1) {
+		if (pairedLeft.has(index)) continue;
+		const place = placeOfElement(leftSteps[index]);
+		out.push(
+			observed(
+				CATEGORY,
+				"stepKind",
+				"mismatch",
+				0,
+				stepNameOf(leftSteps[index], leftCF.steps[index]),
+				place === undefined ? undefined : { a: place },
+			),
+		);
+	}
+	for (let index = 0; index < rightCF.steps.length; index += 1) {
+		if (pairedRight.has(index)) continue;
+		const place = placeOfElement(rightSteps[index]);
+		out.push(
+			observed(
+				CATEGORY,
+				"stepKind",
+				"mismatch",
+				0,
+				stepNameOf(rightSteps[index], rightCF.steps[index]),
+				place === undefined ? undefined : { b: place },
+			),
+		);
+	}
+
+	// varKeyword — per-element multisets, the same shape as the other categories:
+	// min(a,b) matches with x = 1 and both sides' declarations' origins, |a − b|
+	// mismatches with x = 0 on the side that holds the surplus.
+	const usedRight = new Array<boolean>(rightElements.length).fill(false);
+	for (const element of leftElements) {
+		const index = rightElements.findIndex((candidate, position) => !usedRight[position] && candidate.name === element.name);
+		if (index >= 0) {
+			usedRight[index] = true;
+			const right = rightElements[index]!;
+			out.push(
+				observed(CATEGORY, "varKeyword", "match", 1, element.name, {
+					a: placeOf(element.origin),
+					b: placeOf(right.origin),
+				}),
+			);
+			continue;
 		}
+		out.push(observed(CATEGORY, "varKeyword", "mismatch", 0, element.name, { a: placeOf(element.origin) }));
+	}
+	for (let position = 0; position < rightElements.length; position += 1) {
+		if (usedRight[position]) continue;
+		const element = rightElements[position]!;
+		out.push(observed(CATEGORY, "varKeyword", "mismatch", 0, element.name, { b: placeOf(element.origin) }));
 	}
 
-	const width = Math.max(left.length, right.length);
-	for (let index = pairs.length; index < width; index += 1) {
-		out.push({
-			category: CATEGORY.ControlFlow,
-			rule: RULE.StepKind,
-			state: EVIDENCE_STATE.Mismatch,
-			x: 0,
-			correlationKey: String(width - 1),
-			at: width - 1,
-		});
-	}
-
-	return out;
+	return out.length === 0 ? [observed(CATEGORY, "control-flow", "notApplicable", 0)] : out;
 };
 
-export { alignSteps, controlFlowObservations, keysOf, sameStep, stepsOf, weightsOf };
+export { matchControlFlow };

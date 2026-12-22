@@ -1,57 +1,83 @@
 "use strict";
 
-import { SIGNAL, KIND, KIND_LIST, TIER, severityOf } from "@md-code/utils-uniqueness/constants";
-
 // The words the report uses for the four comparison groups. A signal is named
-// once here and read back by the terminal report, the HTML page and the log, so
-// "structure 1.00" in a message and the orange bar in the picture are the same
-// thing. The colour is the ONE colour of that signal everywhere: legend, bar,
-// highlighted row, evidence chip.
+// once here and read back by the HTML page, so "structure 1.00" in the picture
+// and the orange bar in the legend are the same thing. The colour is the ONE
+// colour of that signal everywhere.
+//
+// The signal keys are the new engine's UU categories (config/schema.ts); the
+// labels, colours and descriptions are the restored report vocabulary.
 
 const SIGNALS = [
 	{
-		key: SIGNAL.Signature,
+		key: "signature",
 		label: "Signature",
 		short: "sig",
 		color: "#6ea8fe",
 		what: "name, parameters and return type",
+		middle: "signature match",
 	},
 	{
-		key: SIGNAL.Structure,
+		key: "structure",
 		label: "Structure",
 		short: "struct",
 		color: "#f0a35e",
 		what: "the set of constructs the body is built from",
+		middle: "structure match",
 	},
 	{
-		key: SIGNAL.Ast,
+		key: "ast",
 		label: "AST",
 		short: "ast",
 		color: "#b48ef0",
 		what: "the exact expression tree of the body",
+		middle: "ast match",
 	},
 	{
-		key: SIGNAL.ControlFlow,
+		key: "control-flow",
 		label: "Control flow",
 		short: "flow",
 		color: "#56c8a8",
 		what: "the order of branches, loops and returns",
+		middle: "flow steps",
 	},
 ];
 
 const SIGNAL_KEYS = SIGNALS.map((s) => s.key);
 
-const signalOf = (key) => SIGNALS.find((s) => s.key === key) ?? SIGNALS[0];
+const signalOf = (key: string) => SIGNALS.find((s) => s.key === key) ?? SIGNALS[0];
 
-const signalColor = (key) => signalOf(key).color;
+const signalColor = (key: string) => signalOf(key).color;
 
-// What each KIND of finding IS. KIND and SEVERITY are two axes: the KIND chip
-// names what the finding is, and a small SEVERITY badge (next to it) says how
-// loud. `duplicate` is the geometry of every pair verdict, so it carries no KIND
-// chip — the severity badge already says what matters, and the tier is
-// `error` / `warn`.
-const KINDS = {
+/** What each KIND of finding IS (the engine's decision kinds). */
+const KIND = Object.freeze({
+	Duplicate: "duplicate",
+	DuplicatedPart: "duplicatedPart",
+	GroupOfDuplicates: "groupOfDuplicates",
+	Part: "duplicatedPart",
+	Missing: "missing",
+	Cluster: "cluster",
+	Trash: "trash",
+	Dropped: "dropped",
+});
+
+const KIND_LIST = Object.freeze([
+	KIND.Duplicate,
+	KIND.GroupOfDuplicates,
+	KIND.DuplicatedPart,
+]);
+
+/** The one severity a finding has. */
+const TIER = Object.freeze({ Error: "error" });
+
+/** The severity of a finding kind (the page's display vocabulary only). */
+const severityOf = (key: string): string =>
+	key === KIND.Duplicate || key === KIND.DuplicatedPart || key === KIND.GroupOfDuplicates ? TIER.Error : "off";
+
+const KINDS: Readonly<Record<string, { label: string; color: string; action: string }>> = {
 	[KIND.Part]: { label: "Partial duplicate", color: "#b48ef0", action: "reuse the canonical" },
+	[KIND.GroupOfDuplicates]: { label: "Group of duplicates", color: "#e879a0", action: "extract to utils" },
+	[KIND.Duplicate]: { label: "Duplicate", color: "#6ea8fe", action: "reuse the canonical" },
 	[KIND.Missing]: { label: "Missing util", color: "#56c8a8", action: "extract one shared util" },
 	[KIND.Cluster]: { label: "Cross-file cluster", color: "#e879a0", action: "extract to utils" },
 	[KIND.Trash]: { label: "Trash one-liner", color: "#9aa7ff", action: "inline at the call site" },
@@ -59,60 +85,97 @@ const KINDS = {
 	unreadable: { label: "Not read", color: "#6b7788", action: "nothing — the file was skipped" },
 };
 
-// The finding kinds that still get a KIND chip, in the domain's order. Used by
-// the kind filter and any place that enumerates chips; `duplicate` is
-// intentionally absent (the severity badge already names its tier).
 const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate));
 
-// SEVERITY is the separate axis (how loud). It is a small badge next to the KIND
-// word, never a replacement for it. Only the ESLint console prints the raw
-// severity word; the page uses these short badges.
-const SEVERITY_BADGE = Object.freeze({
+// SEVERITY is the separate axis: a finding carries the one severity `error`
+// (`DecisionSeverity`), and `off` is "no severity" for a kind that is not a
+// finding. It is a small badge next to the KIND word, never a replacement.
+const SEVERITY_BADGE: Readonly<Record<string, { label: string; color: string }>> = Object.freeze({
 	error: { label: "Error", color: "#ff6b6b" },
-	warn: { label: "Warn", color: "#fbbf24" },
 	off: { label: "", color: "#6b7788" },
 });
 
-const severityBadge = (severity) => SEVERITY_BADGE[severity] ?? SEVERITY_BADGE.off;
+const severityBadge = (severity: string) => SEVERITY_BADGE[severity] ?? SEVERITY_BADGE.off;
 
-const kindOf = (key) => KINDS[key] ?? { label: "", color: "", action: "" };
+const kindOf = (key: string) => KINDS[key] ?? { label: "", color: "", action: "" };
 
-// The colour a kind chip is painted with. A chip-less kind (`duplicate`) falls
-// back to its severity colour so the kind filter still reads as Error/Warn.
-const chipColorOf = (key) => kindOf(key).color || severityBadge(severityOf(key)).color;
+const chipColorOf = (key: string) => kindOf(key).color || severityBadge(severityOf(key)).color;
 
-// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate` is
-// counted by the Errors / Warnings stats at the top instead, so it is not a
-// tile here.
 const KIND_TILES = Object.freeze([
 	{ key: KIND.Part, label: "Partial duplicates" },
+	{ key: KIND.GroupOfDuplicates, label: "Groups of duplicates" },
 	{ key: KIND.Missing, label: "Missing utils" },
-	{ key: KIND.Cluster, label: "Cross-file copies" },
 	{ key: KIND.Trash, label: "Trash one-liners" },
 	{ key: KIND.Dropped, label: "Filtered out" },
 ]);
 
-const TIER_LABEL = {
+const TIER_LABEL: Readonly<Record<string, string>> = {
 	[TIER.Error]: "Error (score ≥ error threshold)",
-	[TIER.Warn]: "Warning (below error threshold)",
 	none: "Below every threshold",
 };
 
-// The words the verdict panel prints for the scoring model: a category and a
-// rule id in the engine, a human caption on the page.
 const CATEGORY_LABEL: Readonly<Record<string, string>> = Object.freeze({
 	signature: "Signature",
 	structure: "Structure",
 	ast: "AST",
-	controlFlow: "Control flow",
+	"control-flow": "Control flow",
 });
 
-/** `structure.ifStatement` → `If statement`: the last id segment, worded. */
-const ruleLabel = (id: string): string => {
-	const last = id.slice(id.lastIndexOf(".") + 1);
-	const words = last.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+/** The matcher rules of the new engine, with their reader-facing labels. */
+const RULE_LABEL: Readonly<Record<string, string>> = Object.freeze({
+	declaredName: "Declared name",
+	paramType: "Parameter type",
+	returnType: "Return type",
+	callTargetName: "Call target",
+	operator: "Operator",
+	literalValue: "Literal value",
+	identifierShape: "Identifier shape",
+	stepKind: "Step kind",
+	varKeyword: "Var keyword",
+	VAR: "Var declaration",
+	CALL: "Call",
+	RETURN: "Return",
+	"BRANCH{if}": "Branch (if)",
+	"BRANCH{switch}": "Branch (switch)",
+	"LOOP{while}": "Loop (while)",
+	"LOOP{for}": "Loop (for)",
+	"LOOP{do-while}": "Loop (do-while)",
+	"LOOP{for-of}": "Loop (for-of)",
+});
+
+/** The rules each comparison category holds, in reading order. */
+const CATEGORY_RULES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	signature: ["declaredName", "paramType", "returnType"],
+	structure: ["VAR", "CALL", "RETURN", "BRANCH{if}", "BRANCH{switch}", "LOOP{while}", "LOOP{for}", "LOOP{do-while}", "LOOP{for-of}"],
+	ast: ["callTargetName", "operator", "literalValue", "identifierShape"],
+	"control-flow": ["stepKind", "varKeyword"],
+});
+
+/** One rule name segment, worded for a reader. */
+const ruleWords = (id: string): string => {
+	const known = RULE_LABEL[id];
+	if (known !== undefined) return known;
+	const words = id
+		.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+		.replace(/[_-]+/g, " ")
+		.trim()
+		.toLowerCase();
 
 	return words.length === 0 ? id : words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** A rule id → the caption the verdict panel prints for it. */
+const ruleLabel = (id: string): string => {
+	const known = RULE_LABEL[id];
+	if (known !== undefined) return known;
+	if (id.includes("~")) {
+		const [left = "", right = ""] = id.split("~");
+
+		return `${ruleWords(left)} ↔ ${ruleWords(right)}`;
+	}
+	const last = id.slice(id.lastIndexOf(".") + 1);
+
+	return ruleWords(last);
 };
 
 export {
@@ -120,6 +183,10 @@ export {
 	SIGNAL_KEYS,
 	signalOf,
 	signalColor,
+	KIND,
+	KIND_LIST,
+	TIER,
+	severityOf,
 	KINDS,
 	kindOf,
 	chipColorOf,
@@ -129,5 +196,7 @@ export {
 	KIND_TILES,
 	TIER_LABEL,
 	CATEGORY_LABEL,
+	RULE_LABEL,
+	CATEGORY_RULES,
 	ruleLabel,
 };

@@ -1,0 +1,14 @@
+{
+	"findings": [
+		{
+			"path": "b.ts",
+			"line": 1,
+			"code": "groupOfDuplicates",
+			"severity": "error",
+			"members": [
+				{ "name": "toggleWholeWord", "path": "c.ts", "line": 1 },
+				{ "name": "toggleRegex", "path": "d.ts", "line": 1 }
+			]
+		}
+	]
+}
