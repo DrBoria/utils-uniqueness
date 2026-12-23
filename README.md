@@ -32,7 +32,7 @@ const { createSagaRule } = require("@md-code/eslint-plugin/rule/create-saga-rule
 const { uuPlugin } = require("@md-code/utils-uniqueness");
 
 const plugin = createEslintPlugin(
-	{ name: "md-code-utils", version: "0.3.10" },
+	{ name: "md-code-utils", version: "0.4.0" },
 	{ "utils-uniqueness": createSagaRule(uuPlugin) },
 );
 

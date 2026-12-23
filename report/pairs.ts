@@ -887,8 +887,23 @@ const buildUuPairDetails = (input: UuPairDetailsInput): UuPairDetails => {
 		ast: { ...analysisBase.ast, left: trees.left, right: trees.right, lanes: astLanes },
 	};
 
+	// The ribbons of ONE pair paint top to bottom, so each category's links are
+	// sorted by where they sit on the left side, then on the right (report-only:
+	// the matcher, the decision-maker and the score never touch this order — it
+	// only straightens the painting). connectionIds and the connection rows keep
+	// the order they were pushed in, so they stay stable.
+	const NO_PLACE = Number.MAX_SAFE_INTEGER;
+	const linkRow = (link: PairLink): number => link.left?.line ?? NO_PLACE;
+	const linkColumn = (link: PairLink): number => link.right?.line ?? NO_PLACE;
+	const orderedLinks: Record<string, PairLink[]> = { ...links };
+	for (const category of UU_CATEGORIES) {
+		const bucket = links[category];
+		if (bucket === undefined) continue;
+		orderedLinks[category] = [...bucket].sort((left, right) => linkRow(left) - linkRow(right) || linkColumn(left) - linkColumn(right));
+	}
+
 	return {
-		links,
+		links: orderedLinks,
 		analysis,
 		members: Object.fromEntries(UU_CATEGORIES.map((id) => [id, unique(members[id] ?? [])])),
 		connections,

@@ -5,6 +5,22 @@ All notable changes to `@md-code/utils-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-23
+
+### Fixed
+
+- Report links are oriented to the pair's own record order (`readPairMatch`/`swapObservations`)
+  so the right side never paints with left coordinates when a cached match was stored reversed;
+  links are sorted by (left line, right line) so ribbons stay parallel.
+- Report `groupId` only emits a key that exists in `data.groups` (no dead group links).
+- Report link building is oriented the same way as EU/CU for consistent right-side anchors.
+
+### Changed
+
+- Decision-maker grouping of duplicate verdicts builds class groups in one pass instead of
+  filtering the verdict list per class; structure alignment uses typed-array flags and
+  single-pass leftover collection.
+
 ## [0.3.10] - 2026-12-22
 
 ### Fixed

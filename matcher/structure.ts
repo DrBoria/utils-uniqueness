@@ -140,15 +140,19 @@ const matchStructure = (
 		for (let index = 0; index < rightElements.length; index += 1) {
 			if (!usedRight[index] && rightElements[index]?.name === key) rights.push(index);
 		}
-		const matchedRight = new Set<number>();
+		// The right side is consumed from its front in document order: `rights` is
+		// ascending and a match takes the next unused element, so a single cursor
+		// replaces the `Set` + `rights.find(...)` (which rescanned the matched prefix
+		// on every match, O(k²)). Same pairs, same observation order.
+		let rightSeen = 0;
 		let leftSeen = 0;
 		for (const leftAt of lefts) {
 			const leftElement = leftElements[leftAt]!;
 			const isSurplus = leftSeen >= shared;
 			leftSeen += 1;
 			if (!isSurplus) {
-				const rightAt = rights.find((at) => !matchedRight.has(at));
-				if (rightAt !== undefined) matchedRight.add(rightAt);
+				const rightAt = rightSeen < rights.length ? rights[rightSeen]! : undefined;
+				if (rightAt !== undefined) rightSeen += 1;
 				const paired = rightAt === undefined ? undefined : rightElements[rightAt];
 				out.push(
 					observed(CATEGORY, key, "match", 1, key, {
@@ -161,9 +165,8 @@ const matchStructure = (
 			out.push(observed(CATEGORY, key, "mismatch", 0, key, { a: placeOf(leftElement.origin) }));
 		}
 		// The right's surplus: every element step 2 left unpaired is a mismatch on its own side.
-		for (const rightAt of rights) {
-			if (matchedRight.has(rightAt)) continue;
-			const element = rightElements[rightAt]!;
+		for (let rightAt = rightSeen; rightAt < rights.length; rightAt += 1) {
+			const element = rightElements[rights[rightAt]!]!;
 			out.push(observed(CATEGORY, key, "mismatch", 0, key, { b: placeOf(element.origin) }));
 		}
 	}
