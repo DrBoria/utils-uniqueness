@@ -15,7 +15,7 @@
 import type { SagaOutput, SagaRulePlugin, SagaStreamContext } from "@md-code/eslint-plugin/rule/types";
 import { matchPairsInBatches } from "@md-code/eslint-plugin/rule/pair-matching";
 import { forEachRecord } from "@md-code/eslint-plugin/rule/record-stream";
-import { folderLayerOf, folderScanRoots, normalizeFolders } from "@md-code/eslint-plugin/paths";
+import { folderLayerOf, normalizeFolders } from "@md-code/eslint-plugin/paths";
 import { postingRecordIds } from "@md-code/utils/csr";
 import { pairsFromIndex } from "@md-code/utils/csr/pair-selection";
 import type { SelectedPair } from "@md-code/utils/csr/pair-selection";
@@ -118,9 +118,6 @@ export const uuPlugin: SagaRulePlugin<UuOptions, UuConfig> = {
 			},
 			reindexFromStream1: (_recordId: number, form: unknown, runConfig: UuConfig) =>
 				uuPostingsOfForm(form, runConfig),
-			// Canonical folder options that escape the lint root join the scan scope
-			// as absolute scan roots; inside-root folders add nothing.
-			scanRoots: folderScanRoots(rootDir, config.utilsFolder ?? []),
 		};
 	},
 	runSaga: (stream: SagaStreamContext<UuConfig>): SagaOutput => {
